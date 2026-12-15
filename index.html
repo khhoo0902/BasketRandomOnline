@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Basket Random Online</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no">
+<meta name="generator" content="Construct 3">
+<link rel="manifest" href="appmanifest.json">
+<link rel="stylesheet" href="style.css">
+
+<script>
+window.addEventListener("keydown", function(e) {
+    if (e.isComposing) return;
+    var active = document.activeElement;
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.closest("dialog"))) {
+        return;
+    }
+    if ([32, 37, 38, 39, 40].indexOf(e.keyCode) > -1) {
+        e.preventDefault();
+    }
+}, false);
+</script>
+</head>
+<body>
+<div id="fb-root"></div>
+
+<div id="online-hud" hidden>
+	<span id="hud-pin" class="hud-pill">PIN 000 000</span>
+	<span id="hud-role" class="hud-pill team-right">You: Right Team</span>
+	<span class="hud-pill hud-hint">Jump: Space / W / Up / Tap</span>
+	<span id="hud-net" class="hud-pill">0 ms · 60 FPS</span>
+	<button type="button" id="leave-match-btn" class="hud-leave hud-interactive">Leave</button>
+</div>
+
+<dialog id="lobby-dialog" closedby="none" aria-labelledby="lobby-title">
+	<div class="modal-card">
+		<h1 id="lobby-title">Basket Random Online</h1>
+		<p class="modal-subtitle">Low-latency 60 FPS P2P match</p>
+
+		<div id="lobby-home">
+			<button type="button" id="create-room-btn" class="btn-primary" autofocus>Create Lobby (Get 6-Digit PIN)</button>
+
+			<div class="divider" aria-hidden="true"><span>or</span></div>
+
+			<form id="join-form" novalidate>
+				<div class="field">
+					<label for="pin-input">Join with 6-digit PIN</label>
+					<input
+						type="text"
+						id="pin-input"
+						name="pin"
+						inputmode="numeric"
+						pattern="\d{6}"
+						minlength="6"
+						maxlength="6"
+						required
+						autocomplete="off"
+						autocorrect="off"
+						autocapitalize="none"
+						spellcheck="false"
+						enterkeyhint="done"
+						placeholder="e.g. 482917"
+						aria-describedby="pin-help pin-error"
+					>
+					<span id="pin-help" class="field-help">Enter the 6-digit code shared by the host.</span>
+					<span id="pin-error" class="field-error" role="status" aria-live="polite"></span>
+				</div>
+				<button type="submit" id="join-room-btn" class="btn-secondary">Join Lobby</button>
+			</form>
+		</div>
+
+		<div id="lobby-waiting" hidden>
+			<h2 id="waiting-heading" class="waiting-title">Share this 6-digit PIN</h2>
+			<div id="pin-display-wrap" class="pin-box">
+				<span id="pin-display" class="pin-code">000 000</span>
+			</div>
+			<div class="btn-row">
+				<button type="button" id="copy-pin-btn" class="btn-secondary">Copy PIN</button>
+				<button type="button" id="copy-link-btn" class="btn-secondary">Copy Invite Link</button>
+			</div>
+			<p id="lobby-status" class="status-text" role="status" aria-live="polite"></p>
+			<button type="button" id="cancel-wait-btn" class="btn-ghost">Cancel</button>
+		</div>
+
+		<p id="lobby-error" class="global-error" role="status" aria-live="polite"></p>
+	</div>
+</dialog>
+
+<dialog id="gameover-dialog" closedby="none" aria-labelledby="gameover-title">
+	<div class="modal-card">
+		<h1 id="gameover-title">Match Over</h1>
+		<p id="gameover-score" class="score-summary">Left 0 — 0 Right</p>
+		<p id="gameover-status" class="status-text" role="status" aria-live="polite"></p>
+		<div class="btn-row">
+			<button type="button" id="rematch-btn" class="btn-primary" autofocus>Rematch</button>
+			<button type="button" id="back-lobby-btn" class="btn-secondary">Back to Lobby</button>
+		</div>
+	</div>
+</dialog>
+
+<script src="box2d.wasm.js"></script>
+<noscript>
+	<div id="notSupportedWrap">
+		<h2 id="notSupportedTitle">This content requires JavaScript</h2>
+		<p class="notSupportedMessage">JavaScript appears to be disabled. Please enable it to view this content.</p>
+	</div>
+</noscript>
+<script src="scripts/supportcheck.js"></script>
+<script src="scripts/offlineclient.js"></script>
+<script type="module" src="scripts/online/lobby-ui.js"></script>
+<script src="scripts/main.js"></script>
+<script src="scripts/register-sw.js"></script>
+</body>
+</html>

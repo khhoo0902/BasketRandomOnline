@@ -224,6 +224,7 @@ class BasketRandomOnline {
 		this.lastRenderTimeMs = 0;
 		this.guestLastArrivalMs = 0;
 		this.guestJitterMs = 2;
+		this._guestFrameSnap = null;
 		this.guestSound = new GuestSoundPlayer();
 
 		// Preallocated snapshot payload object on Host
@@ -435,6 +436,7 @@ class BasketRandomOnline {
 		this.lastSoundTick = -1;
 		this.guestLastArrivalMs = 0;
 		this.guestJitterMs = 2;
+		this._guestFrameSnap = null;
 		this.matchOverSent = false;
 		this.goalTimerStart = 0;
 		this.goalBroadcastSentForRound = false;
@@ -570,6 +572,7 @@ class BasketRandomOnline {
 		this.lastSoundTick = -1;
 		this.guestLastArrivalMs = 0;
 		this.guestJitterMs = 2;
+		this._guestFrameSnap = null;
 		this.guestGroupsLockedForRound = -1;
 		this.guestAppliedBallZMode = 5;
 		this.guestGoalPlayedForRound = -1;
@@ -709,48 +712,144 @@ class BasketRandomOnline {
 		}
 	}
 
+	onPrePhysicsTick() {
+		if (
+			this.phase !== "playing" ||
+			this.waitingForLayoutStart ||
+			this.isTabPaused() ||
+			!this.runtime ||
+			this.roundTicksElapsed < 2
+		) {
+			return;
+		}
+		const runtime = this.runtime;
+		const objs = runtime.objects;
+
+		if (this.role === "host") {
+			this._ensureHostSplitLocked(runtime);
+			if (this.hasGuestStateForRound === this.roundId) {
+				const dtSec = (runtime.timeScale || 0) / 60;
+				const kinBodies = [
+					objs.body3?.getFirstInstance(),
+					objs.body4?.getFirstInstance(),
+					objs.head3?.getFirstInstance(),
+					objs.head4?.getFirstInstance()
+				];
+				for (let i = 0; i < 4; i++) {
+					const inst = kinBodies[i];
+					if (!inst) continue;
+					const t = this.guestTransforms[i];
+					if (inst.behaviors?.Physics?.driveKinematic) {
+						inst.behaviors.Physics.driveKinematic(t.x, t.y, t.a, dtSec);
+					} else {
+						inst.x = t.x;
+						inst.y = t.y;
+						inst.angle = t.a;
+					}
+				}
+				const a3 = objs.arm3?.getFirstInstance();
+				const a4 = objs.arm4?.getFirstInstance();
+				if (a3) {
+					a3.x = this.guestTransforms[4].x;
+					a3.y = this.guestTransforms[4].y;
+					a3.angle = this.guestTransforms[4].a;
+				}
+				if (a4) {
+					a4.x = this.guestTransforms[5].x;
+					a4.y = this.guestTransforms[5].y;
+					a4.angle = this.guestTransforms[5].a;
+				}
+			}
+			return;
+		}
+
+		if (this.role === "guest") {
+			this._ensureGuestSplitLocked(runtime);
+			const sample = this._sampleGuestSnapshot(performance.now());
+			this._guestFrameSnap = sample;
+			if (!sample) return;
+
+			const { s0, s1, alpha } = sample;
+			if (!this.isTabPaused()) {
+				runtime.timeScale = s1.timeScale;
+			}
+			const dtSec = (runtime.timeScale || 0) / 60;
+			const rightBodies = [
+				[0, objs.body?.getFirstInstance()],
+				[1, objs.body2?.getFirstInstance()],
+				[4, objs.head?.getFirstInstance()],
+				[5, objs.head2?.getFirstInstance()]
+			];
+			for (let i = 0; i < rightBodies.length; i++) {
+				const [idx, inst] = rightBodies[i];
+				if (!inst) continue;
+				const p0 = s0.transforms[idx];
+				const p1 = s1.transforms[idx];
+				const tx = lerp(p0.x, p1.x, alpha);
+				const ty = lerp(p0.y, p1.y, alpha);
+				const ta = angleLerp(p0.a, p1.a, alpha);
+				if (inst.behaviors?.Physics?.driveKinematic) {
+					inst.behaviors.Physics.driveKinematic(tx, ty, ta, dtSec);
+				} else {
+					inst.x = tx;
+					inst.y = ty;
+					inst.angle = ta;
+				}
+			}
+		}
+	}
+
+	_ensureHostSplitLocked(runtime) {
+		if (this.hostSplitLockedForRound === this.roundId) return;
+		this.hostSplitLockedForRound = this.roundId;
+		this._setGroupsActive(HOST_DISABLED_GROUPS, false);
+		const objs = runtime.objects;
+		const lockBodies = [
+			objs.body3?.getFirstInstance(),
+			objs.body4?.getFirstInstance(),
+			objs.head3?.getFirstInstance(),
+			objs.head4?.getFirstInstance()
+		];
+		for (const inst of lockBodies) {
+			if (inst?.behaviors?.Physics?.setKinematic) {
+				inst.behaviors.Physics.setKinematic(true);
+			} else if (inst?.behaviors?.Physics) {
+				inst.behaviors.Physics.isImmovable = true;
+			}
+		}
+	}
+
+	_ensureGuestSplitLocked(runtime) {
+		if (this.guestGroupsLockedForRound === this.roundId) return;
+		this.guestGroupsLockedForRound = this.roundId;
+		this._setGroupsActive(GUEST_DISABLED_GROUPS, false);
+		const objs = runtime.objects;
+		const lockBodies = [
+			objs.body?.getFirstInstance(),
+			objs.body2?.getFirstInstance(),
+			objs.head?.getFirstInstance(),
+			objs.head2?.getFirstInstance()
+		];
+		for (const inst of lockBodies) {
+			if (inst?.behaviors?.Physics?.setKinematic) {
+				inst.behaviors.Physics.setKinematic(true);
+			} else if (inst?.behaviors?.Physics) {
+				inst.behaviors.Physics.isImmovable = true;
+			}
+		}
+		const ball = objs.balls?.getFirstInstance();
+		if (ball?.behaviors?.Physics) {
+			ball.behaviors.Physics.isEnabled = false;
+		}
+	}
+
 	_tickHost(runtime, now) {
 		const gv = runtime.globalVars;
 		gv.CPU = 0;
 		gv.menu = 1;
 
 		if (this.roundTicksElapsed >= 2) {
-			if (this.hostSplitLockedForRound !== this.roundId) {
-				this.hostSplitLockedForRound = this.roundId;
-				this._setGroupsActive(HOST_DISABLED_GROUPS, false);
-				const objs = runtime.objects;
-				const lockBodies = [
-					objs.body3?.getFirstInstance(),
-					objs.body4?.getFirstInstance(),
-					objs.head3?.getFirstInstance(),
-					objs.head4?.getFirstInstance()
-				];
-				for (const inst of lockBodies) {
-					if (inst?.behaviors?.Physics) {
-						inst.behaviors.Physics.isImmovable = true;
-					}
-				}
-			}
-
-			if (this.hasGuestStateForRound === this.roundId) {
-				const objs = runtime.objects;
-				const guestParts = [
-					objs.body3?.getFirstInstance(),
-					objs.body4?.getFirstInstance(),
-					objs.head3?.getFirstInstance(),
-					objs.head4?.getFirstInstance(),
-					objs.arm3?.getFirstInstance(),
-					objs.arm4?.getFirstInstance()
-				];
-				for (let i = 0; i < 6; i++) {
-					const inst = guestParts[i];
-					if (!inst) continue;
-					const t = this.guestTransforms[i];
-					inst.x = t.x;
-					inst.y = t.y;
-					inst.angle = t.a;
-				}
-			}
+			this._ensureHostSplitLocked(runtime);
 		}
 
 		if (!this.goalBroadcastSentForRound && gv.goal === 1 && (gv.p1Score !== this.prevP1Score || gv.p2Score !== this.prevP2Score)) {
@@ -958,73 +1057,9 @@ class BasketRandomOnline {
 		}
 	}
 
-	_tickGuest(runtime, now) {
-		// Wait until Tick 1's OnLayoutStart finishes pinning outlines & skins before disabling Host groups or moving bodies
-		if (this.roundTicksElapsed < 2) return;
-
-		const objs = runtime.objects;
-		if (this.guestGroupsLockedForRound !== this.roundId) {
-			this.guestGroupsLockedForRound = this.roundId;
-			this._setGroupsActive(GUEST_DISABLED_GROUPS, false);
-			const lockBodies = [
-				objs.body?.getFirstInstance(),
-				objs.body2?.getFirstInstance(),
-				objs.head?.getFirstInstance(),
-				objs.head2?.getFirstInstance()
-			];
-			for (const inst of lockBodies) {
-				if (inst?.behaviors?.Physics) {
-					inst.behaviors.Physics.isImmovable = true;
-				}
-			}
-			const ball = objs.balls?.getFirstInstance();
-			if (ball?.behaviors?.Physics) {
-				ball.behaviors.Physics.isEnabled = false;
-			}
-		}
-
-		// Keep Guest's Left Team arms attached to their bodies and clear grab vars since Host owns ball physics
-		const b3 = objs.body3?.getFirstInstance();
-		const b4 = objs.body4?.getFirstInstance();
-		const a3 = objs.arm3?.getFirstInstance();
-		const a4 = objs.arm4?.getFirstInstance();
-		const hc3 = objs.handCollision3?.getFirstInstance();
-		const hc4 = objs.handCollision4?.getFirstInstance();
-		if (b3 && a3) {
-			const [ax, ay] = b3.getImagePoint("arm1");
-			a3.x = ax;
-			a3.y = ay;
-			if (a3.instVars) {
-				a3.instVars.have = 0;
-				a3.instVars.ready = 0;
-			}
-			if (hc3) {
-				const [hx, hy] = a3.getImagePoint(1);
-				hc3.x = hx;
-				hc3.y = hy;
-			}
-		}
-		if (b4 && a4) {
-			const [ax, ay] = b4.getImagePoint("arm1");
-			a4.x = ax;
-			a4.y = ay;
-			if (a4.instVars) {
-				a4.instVars.have = 0;
-				a4.instVars.ready = 0;
-			}
-			if (hc4) {
-				const [hx, hy] = a4.getImagePoint(1);
-				hc4.x = hx;
-				hc4.y = hy;
-			}
-		}
-		const ball = objs.balls?.getFirstInstance();
-		if (ball?.behaviors?.Physics && ball.behaviors.Physics.isEnabled) {
-			ball.behaviors.Physics.isEnabled = false;
-		}
-
+	_sampleGuestSnapshot(now) {
 		const buf = this.snapshots;
-		if (!buf.length || !this.hasRenderTick) return;
+		if (!buf.length || !this.hasRenderTick) return null;
 
 		const dtSec = this.lastRenderTimeMs ? Math.min((now - this.lastRenderTimeMs) / 1000, 0.05) : 1 / 60;
 		this.lastRenderTimeMs = now;
@@ -1065,32 +1100,79 @@ class BasketRandomOnline {
 			}
 		}
 
-		this._applyGuestSnapshot(runtime, s0, s1, alpha, extrapTicks);
+		return { s0, s1, alpha, extrapTicks };
+	}
+
+	_tickGuest(runtime, now) {
+		// Wait until Tick 1's OnLayoutStart finishes pinning outlines & skins before disabling Host groups or moving bodies
+		if (this.roundTicksElapsed < 2) return;
+
+		this._ensureGuestSplitLocked(runtime);
+
+		const objs = runtime.objects;
+		// Keep Guest's Left Team arms attached to their bodies and clear grab vars since Host owns ball physics
+		const b3 = objs.body3?.getFirstInstance();
+		const b4 = objs.body4?.getFirstInstance();
+		const a3 = objs.arm3?.getFirstInstance();
+		const a4 = objs.arm4?.getFirstInstance();
+		const hc3 = objs.handCollision3?.getFirstInstance();
+		const hc4 = objs.handCollision4?.getFirstInstance();
+		if (b3 && a3) {
+			const [ax, ay] = b3.getImagePoint("arm1");
+			a3.x = ax;
+			a3.y = ay;
+			if (a3.instVars) {
+				a3.instVars.have = 0;
+				a3.instVars.ready = 0;
+			}
+			if (hc3) {
+				const [hx, hy] = a3.getImagePoint(1);
+				hc3.x = hx;
+				hc3.y = hy;
+			}
+		}
+		if (b4 && a4) {
+			const [ax, ay] = b4.getImagePoint("arm1");
+			a4.x = ax;
+			a4.y = ay;
+			if (a4.instVars) {
+				a4.instVars.have = 0;
+				a4.instVars.ready = 0;
+			}
+			if (hc4) {
+				const [hx, hy] = a4.getImagePoint(1);
+				hc4.x = hx;
+				hc4.y = hy;
+			}
+		}
+		const ball = objs.balls?.getFirstInstance();
+		if (ball?.behaviors?.Physics && ball.behaviors.Physics.isEnabled) {
+			ball.behaviors.Physics.isEnabled = false;
+		}
+
+		const sample = this._guestFrameSnap;
+		this._guestFrameSnap = null;
+		if (!sample) return;
+
+		this._applyGuestSnapshot(runtime, sample.s0, sample.s1, sample.alpha, sample.extrapTicks);
 	}
 
 	_applyGuestSnapshot(runtime, s0, s1, alpha, extrapTicks) {
 		const objs = runtime.objects;
-		const b1 = objs.body?.getFirstInstance();
-		const b2 = objs.body2?.getFirstInstance();
-		const h1 = objs.head?.getFirstInstance();
-		const h2 = objs.head2?.getFirstInstance();
 		const a1 = objs.arm?.getFirstInstance();
 		const a2 = objs.arm2?.getFirstInstance();
 		const a3 = objs.arm3?.getFirstInstance();
 		const a4 = objs.arm4?.getFirstInstance();
 
-		// Split-Authority: only sync Right Team [0, 1, 4, 5, 8, 9] from Host; Left Team runs locally!
-		const rightTeamParts = [
-			[0, b1],
-			[1, b2],
-			[4, h1],
-			[5, h2],
+		// Right Team body/body2/head/head2 were already swept kinematically before world.Step();
+		// sync only Right Team arms [8, 9] here.
+		const rightArms = [
 			[8, a1],
 			[9, a2]
 		];
 
-		for (let i = 0; i < rightTeamParts.length; i++) {
-			const [idx, inst] = rightTeamParts[i];
+		for (let i = 0; i < rightArms.length; i++) {
+			const [idx, inst] = rightArms[i];
 			if (!inst) continue;
 			const p0 = s0.transforms[idx];
 			const p1 = s1.transforms[idx];

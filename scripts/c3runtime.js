@@ -47042,6 +47042,7 @@ void main(void) {
 			const dispatcher = this._dispatcher;
 			const eventObjects = this._eventObjects;
 			const userScriptEventObjects = this._userScriptEventObjects;
+			if (self.__BROnline && self.__BROnline.onPrePhysicsTick) self.__BROnline.onPrePhysicsTick(this);
 			if (isDebug) C3Debugger.StartMeasuringTime();
 			if (isDebugging) await this.DebugIterateAndBreak(this._DebugBehaviorTick());
 			else this._BehaviorTick();
@@ -59382,6 +59383,7 @@ void main(void) {
 				this._world = behavior.GetWorld();
 				this._worldScale = behavior.GetWorldScale();
 				this._isImmovable = false;
+				this._isKinematic = false;
 				this._collisionMask = 0;
 				this._actualCollisionMask = 0;
 				this._preventRotation = false;
@@ -59466,7 +59468,7 @@ void main(void) {
 				if (!hasPoly && !this._inst.HasTilemap() && this._actualCollisionMask === 0) this._actualCollisionMask = 1;
 				if (!this._body) {
 					const bodyDef = new b2BodyDef;
-					bodyDef["set_type"](this._isImmovable ? 0 : 2);
+					bodyDef["set_type"](this._isKinematic ? 1 : (this._isImmovable ? 0 : 2));
 					let bodyX = wi.GetX() * this._worldScale;
 					let bodyY = wi.GetY() * this._worldScale;
 					if (this._actualCollisionMask === 2) {
@@ -60240,8 +60242,79 @@ void main(void) {
 				i = !!i;
 				if (this._isImmovable === i) return;
 				this._isImmovable = i;
+				this._isKinematic = false;
 				this._body["SetType"](this._isImmovable ? 0 : 2);
 				this._body["SetAwake"](true)
+			}
+			_SetKinematic(k) {
+				if (!this._isEnabled || !this._body) return;
+				k = !!k;
+				this._isKinematic = k;
+				if (k) {
+					this._isImmovable = false;
+					this._body["SetType"](1);
+					this._body["SetFixedRotation"](false);
+					this._body["SetAwake"](true);
+				} else {
+					this._body["SetType"](this._isImmovable ? 0 : 2);
+					this._body["SetFixedRotation"](this._preventRotation);
+					this._body["SetAwake"](true);
+				}
+			}
+			_DriveKinematic(targetX, targetY, targetAngle, dtSec) {
+				if (!this._isEnabled || !this._body) return;
+				const wi = this._inst.GetWorldInfo();
+				const body = this._body;
+				const worldScale = this._worldScale;
+				const curPos = body["GetPosition"]();
+				const curBodyX = curPos["get_x"]();
+				const curBodyY = curPos["get_y"]();
+				const curBodyA = body["GetAngle"]();
+
+				let targetBodyX = targetX * worldScale;
+				let targetBodyY = targetY * worldScale;
+				if (this._actualCollisionMask === 2) {
+					const prevX = wi.GetX();
+					const prevY = wi.GetY();
+					const prevA = wi.GetAngle();
+					wi.SetXY(targetX, targetY);
+					wi.SetAngle(targetAngle);
+					wi.SetBboxChanged();
+					const bquad = this._GetBoundingQuadExcludingMesh();
+					targetBodyX = bquad.midX() * worldScale;
+					targetBodyY = bquad.midY() * worldScale;
+					wi.SetXY(prevX, prevY);
+					wi.SetAngle(prevA);
+					wi.SetBboxChanged();
+				}
+
+				const dxMeters = targetBodyX - curBodyX;
+				const dyMeters = targetBodyY - curBodyY;
+				const distPx = Math.hypot(dxMeters, dyMeters) / worldScale;
+				let da = (targetAngle - curBodyA) % (Math.PI * 2);
+				if (da > Math.PI) da -= Math.PI * 2;
+				else if (da < -Math.PI) da += Math.PI * 2;
+
+				if (!this._isKinematic || dtSec <= 0.0001 || distPx > 35) {
+					body["SetTransform"](GetTempVec2A(targetBodyX, targetBodyY), targetAngle);
+					body["SetLinearVelocity"](GetTempVec2A(0, 0));
+					body["SetAngularVelocity"](0);
+					body["SetAwake"](true);
+					wi.SetXY(targetX, targetY);
+					wi.SetAngle(targetAngle);
+					wi.SetBboxChanged();
+					this._lastKnownX = wi.GetX();
+					this._lastKnownY = wi.GetY();
+					this._lastKnownAngle = wi.GetAngle();
+					return;
+				}
+
+				body["SetLinearVelocity"](GetTempVec2A(dxMeters / dtSec, dyMeters / dtSec));
+				body["SetAngularVelocity"](da / dtSec);
+				body["SetAwake"](true);
+				this._lastKnownX = wi.GetX();
+				this._lastKnownY = wi.GetY();
+				this._lastKnownAngle = wi.GetAngle();
 			}
 			_IsImmovable() {
 				return this._isImmovable
@@ -60457,6 +60530,12 @@ void main(void) {
 			}
 			get isImmovable() {
 				return map.get(this)._IsImmovable()
+			}
+			setKinematic(k) {
+				map.get(this)._SetKinematic(k)
+			}
+			driveKinematic(targetX, targetY, targetAngle, dtSec) {
+				map.get(this)._DriveKinematic(targetX, targetY, targetAngle, dtSec)
 			}
 			set isPreventRotation(p) {
 				map.get(this)._SetPreventRotate(p)

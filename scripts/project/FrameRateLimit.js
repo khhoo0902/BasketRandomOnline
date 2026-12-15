@@ -5,7 +5,7 @@ runOnStartup(async runtime =>
 
 async function OnBeforeProjectStart(runtime)
 {
-	runtime.globalVars.ScnRefreshRate = 120;
+	runtime.globalVars.ScnRefreshRate = 60;
 	runtime.globalVars.menu = 1;
 	runtime.globalVars.CPU = 0;
 
@@ -19,7 +19,7 @@ async function OnBeforeProjectStart(runtime)
 	if (gameLayout)
 	{
 		gameLayout.addEventListener("beforelayoutstart", () => {
-			runtime.globalVars.ScnRefreshRate = 120;
+			runtime.globalVars.ScnRefreshRate = 60;
 			runtime.globalVars.menu = 1;
 			runtime.globalVars.CPU = 0;
 			if (window.__BROnline) window.__BROnline.onBeforeLayoutStart(runtime);

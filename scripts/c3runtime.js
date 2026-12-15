@@ -46990,35 +46990,24 @@ void main(void) {
 			const isBackgroundWake = mode === "background-wake";
 			const shouldRender = mode !== "background-wake" && mode !== "skip-render";
 			if (!this._hasStarted || this.IsSuspended() && !isDebugStep && !isBackgroundWake) return;
-			let substeps = 1;
-			let planShouldRender = shouldRender;
-			if (!isDebugStep && !isBackgroundWake && mode !== "skip-render" && self.__BROnline && self.__BROnline.getSubstepPlan) {
-				const plan = self.__BROnline.getSubstepPlan(timestamp || performance.now());
-				if (!plan || plan.steps <= 0) {
-					if (!this.IsSuspended()) this._RequestAnimationFrame();
-					return
-				}
-				substeps = plan.steps;
-				planShouldRender = shouldRender && !!plan.shouldRender;
+			if (!isDebugStep && !isBackgroundWake && mode !== "skip-render" && self.__BROnline && self.__BROnline.shouldSkipRafTick && self.__BROnline.shouldSkipRafTick(timestamp || performance.now())) {
+				if (!this.IsSuspended()) this._RequestAnimationFrame();
+				return
 			}
 			const startTime = performance.now();
-			for (let __s = 0; __s < substeps; __s++) {
-				this._isInTick = true;
-				this._MeasureDt(timestamp || 0);
-				const beforePreTickRet = this.Step_BeforePreTick();
-				if (this.IsDebugging()) await beforePreTickRet;
-				const pretickRet = this._dispatcher.dispatchEventAndWait_AsyncOptional(this._eventObjects["pretick"]);
-				if (pretickRet instanceof Promise) await pretickRet;
-				const afterPreTickRet = this.Step_AfterPreTick();
-				if (this.IsDebugging()) await afterPreTickRet;
-				if (this._NeedsHandleSaveOrLoad()) await this._HandleSaveOrLoad();
-				if (this.GetLayoutManager().IsPendingChangeMainLayout()) await this._MaybeChangeLayout();
-				const runEventsRet = this.Step_RunEventsEtc();
-				if (this.IsDebugging()) await runEventsRet;
-				this._tickCount++;
-				this._tickCountNoSave++;
-			}
-			if (planShouldRender) {
+			this._isInTick = true;
+			this._MeasureDt(timestamp || 0);
+			const beforePreTickRet = this.Step_BeforePreTick();
+			if (this.IsDebugging()) await beforePreTickRet;
+			const pretickRet = this._dispatcher.dispatchEventAndWait_AsyncOptional(this._eventObjects["pretick"]);
+			if (pretickRet instanceof Promise) await pretickRet;
+			const afterPreTickRet = this.Step_AfterPreTick();
+			if (this.IsDebugging()) await afterPreTickRet;
+			if (this._NeedsHandleSaveOrLoad()) await this._HandleSaveOrLoad();
+			if (this.GetLayoutManager().IsPendingChangeMainLayout()) await this._MaybeChangeLayout();
+			const runEventsRet = this.Step_RunEventsEtc();
+			if (this.IsDebugging()) await runEventsRet;
+			if (shouldRender) {
 				this.Render();
 				if (self.__BROnline && self.__BROnline.onAfterRender) self.__BROnline.onAfterRender(this);
 			}
@@ -47030,6 +47019,8 @@ void main(void) {
 				}
 			}
 			if (!this.IsSuspended() && !isBackgroundWake) this._RequestAnimationFrame();
+			this._tickCount++;
+			this._tickCountNoSave++;
 			this._isInTick = false;
 			this._mainThreadTimeCounter += performance.now() - startTime
 		}
@@ -47054,7 +47045,6 @@ void main(void) {
 			const dispatcher = this._dispatcher;
 			const eventObjects = this._eventObjects;
 			const userScriptEventObjects = this._userScriptEventObjects;
-			if (self.__BROnline && self.__BROnline.onPrePhysicsTick) self.__BROnline.onPrePhysicsTick(this);
 			if (isDebug) C3Debugger.StartMeasuringTime();
 			if (isDebugging) await this.DebugIterateAndBreak(this._DebugBehaviorTick());
 			else this._BehaviorTick();
@@ -47126,9 +47116,7 @@ void main(void) {
 				this._dtRaw = dtRaw;
 				const maxDt1 = 1 / this._minimumFramerate;
 				this._dt1 = Math.min(dtRaw, maxDt1);
-				if (self.__BROnline && self.__BROnline.isFixedDtActive && self.__BROnline.isFixedDtActive()) {
-					this._dt1 = self.__BROnline.getFixedDt ? self.__BROnline.getFixedDt() : (1 / 60);
-				}
+				if (self.__BROnline && self.__BROnline.isFixedDtActive && self.__BROnline.isFixedDtActive()) this._dt1 = 1 / 60;
 			}
 			this._lastTickTime =
 				timestamp;
@@ -59133,8 +59121,8 @@ void main(void) {
 				this._worldManifold = null;
 				this._lastUpdateTick = -1;
 				this._steppingMode = 1;
-				this._velocityIterations = 12;
-				this._positionIterations = 8;
+				this._velocityIterations = 8;
+				this._positionIterations = 3;
 				this._allCollisionsEnabled = true;
 				this._runtime.AddLoadPromise(this._LoadBox2DWasm())
 			}
@@ -59397,7 +59385,6 @@ void main(void) {
 				this._world = behavior.GetWorld();
 				this._worldScale = behavior.GetWorldScale();
 				this._isImmovable = false;
-				this._isKinematic = false;
 				this._collisionMask = 0;
 				this._actualCollisionMask = 0;
 				this._preventRotation = false;
@@ -59482,7 +59469,7 @@ void main(void) {
 				if (!hasPoly && !this._inst.HasTilemap() && this._actualCollisionMask === 0) this._actualCollisionMask = 1;
 				if (!this._body) {
 					const bodyDef = new b2BodyDef;
-					bodyDef["set_type"](this._isKinematic ? 1 : (this._isImmovable ? 0 : 2));
+					bodyDef["set_type"](this._isImmovable ? 0 : 2);
 					let bodyX = wi.GetX() * this._worldScale;
 					let bodyY = wi.GetY() * this._worldScale;
 					if (this._actualCollisionMask === 2) {
@@ -60256,156 +60243,11 @@ void main(void) {
 				i = !!i;
 				if (this._isImmovable === i) return;
 				this._isImmovable = i;
-				this._isKinematic = false;
 				this._body["SetType"](this._isImmovable ? 0 : 2);
 				this._body["SetAwake"](true)
 			}
-			_SetKinematic(k) {
-				if (!this._isEnabled || !this._body) return;
-				k = !!k;
-				this._isKinematic = k;
-				if (k) {
-					this._DestroyMyJoints();
-					this._isImmovable = false;
-					this._body["SetType"](1);
-					this._body["SetFixedRotation"](false);
-					this._body["SetLinearVelocity"](GetTempVec2A(0, 0));
-					this._body["SetAngularVelocity"](0);
-					this._body["SetAwake"](true);
-				} else {
-					this._body["SetType"](this._isImmovable ? 0 : 2);
-					this._body["SetFixedRotation"](this._preventRotation);
-					this._body["SetAwake"](true);
-				}
-			}
-			_StopKinematic() {
-				if (!this._isEnabled || !this._body || !this._isKinematic) return;
-				this._body["SetLinearVelocity"](GetTempVec2A(0, 0));
-				this._body["SetAngularVelocity"](0);
-			}
-			_DriveKinematic(targetX, targetY, targetAngle) {
-				if (!this._isEnabled || !this._body) return;
-				const wi = this._inst.GetWorldInfo();
-				const body = this._body;
-				const worldScale = this._worldScale;
-				const behavior = this.GetBehavior();
-				const runtime = this._runtime;
-				const stepDt = behavior.GetSteppingMode() === 0
-					? runtime.GetTimeScale() / 60
-					: Math.min(runtime.GetDt(this._inst), 1 / 30);
-
-				const curPos = body["GetPosition"]();
-				const curBodyX = curPos["get_x"]();
-				const curBodyY = curPos["get_y"]();
-				const curBodyA = body["GetAngle"]();
-
-				let targetBodyX = targetX * worldScale;
-				let targetBodyY = targetY * worldScale;
-				if (this._actualCollisionMask === 2) {
-					const prevX = wi.GetX();
-					const prevY = wi.GetY();
-					const prevA = wi.GetAngle();
-					wi.SetXY(targetX, targetY);
-					wi.SetAngle(targetAngle);
-					wi.SetBboxChanged();
-					const bquad = this._GetBoundingQuadExcludingMesh();
-					targetBodyX = bquad.midX() * worldScale;
-					targetBodyY = bquad.midY() * worldScale;
-					wi.SetXY(prevX, prevY);
-					wi.SetAngle(prevA);
-					wi.SetBboxChanged();
-				}
-
-				const dxMeters = targetBodyX - curBodyX;
-				const dyMeters = targetBodyY - curBodyY;
-				const distPx = Math.hypot(dxMeters, dyMeters) / worldScale;
-				let da = (targetAngle - curBodyA) % (Math.PI * 2);
-				if (da > Math.PI) da -= Math.PI * 2;
-				else if (da < -Math.PI) da += Math.PI * 2;
-
-				if (!this._isKinematic || stepDt <= 0.0001 || distPx > 30) {
-					body["SetTransform"](GetTempVec2A(targetBodyX, targetBodyY), targetAngle);
-					body["SetLinearVelocity"](GetTempVec2A(0, 0));
-					body["SetAngularVelocity"](0);
-					body["SetAwake"](true);
-					wi.SetXY(targetX, targetY);
-					wi.SetAngle(targetAngle);
-					wi.SetBboxChanged();
-					this._lastKnownX = wi.GetX();
-					this._lastKnownY = wi.GetY();
-					this._lastKnownAngle = wi.GetAngle();
-					return;
-				}
-
-				let vx = dxMeters / stepDt;
-				let vy = dyMeters / stepDt;
-				const speedPx = Math.hypot(vx, vy) / worldScale;
-				const MAX_KIN_PX_S = 260;
-				if (speedPx > MAX_KIN_PX_S) {
-					const scale = MAX_KIN_PX_S / speedPx;
-					vx *= scale;
-					vy *= scale;
-				}
-				let w = da / stepDt;
-				if (w > 12) w = 12;
-				else if (w < -12) w = -12;
-
-				body["SetLinearVelocity"](GetTempVec2A(vx, vy));
-				body["SetAngularVelocity"](w);
-				body["SetAwake"](true);
-				this._lastKnownX = wi.GetX();
-				this._lastKnownY = wi.GetY();
-				this._lastKnownAngle = wi.GetAngle();
-			}
-			_ClampToAnchor(anchorX, anchorY, bodyAngle, bodyVx, bodyVy, maxDistPx) {
-				if (!this._isEnabled || !this._body || this._isKinematic || this._isImmovable) return;
-				const wi = this._inst.GetWorldInfo();
-				const curX = wi.GetX();
-				const curY = wi.GetY();
-				const dx = curX - anchorX;
-				const dy = curY - anchorY;
-				const dist = Math.hypot(dx, dy);
-				let relA = (wi.GetAngle() - bodyAngle) % (Math.PI * 2);
-				if (relA > Math.PI) relA -= Math.PI * 2;
-				else if (relA < -Math.PI) relA += Math.PI * 2;
-
-				if (dist <= maxDistPx && Math.abs(relA) <= 0.42) return;
-
-				let newX = curX;
-				let newY = curY;
-				if (dist > 6) {
-					newX = anchorX;
-					newY = anchorY;
-				} else if (dist > maxDistPx && dist > 0.0001) {
-					const keep = (maxDistPx * 0.5) / dist;
-					newX = anchorX + dx * keep;
-					newY = anchorY + dy * keep;
-				}
-				const clampedRelA = Math.max(-0.35, Math.min(0.35, relA));
-				const newA = bodyAngle + clampedRelA;
-
-				wi.SetXY(newX, newY);
-				wi.SetAngle(newA);
-				wi.SetBboxChanged();
-
-				const worldScale = this._worldScale;
-				let bx = newX * worldScale;
-				let by = newY * worldScale;
-				if (this._actualCollisionMask === 2) {
-					const bquad = this._GetBoundingQuadExcludingMesh();
-					bx = bquad.midX() * worldScale;
-					by = bquad.midY() * worldScale;
-				}
-				this._body["SetTransform"](GetTempVec2A(bx, by), newA);
-				this._body["SetLinearVelocity"](GetTempVec2A(bodyVx * worldScale, bodyVy * worldScale));
-				this._body["SetAngularVelocity"](0);
-				this._body["SetAwake"](true);
-				this._lastKnownX = wi.GetX();
-				this._lastKnownY = wi.GetY();
-				this._lastKnownAngle = wi.GetAngle();
-			}
 			_ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx) {
-				if (!this._isEnabled || !this._body || this._isImmovable || this._isKinematic) return;
+				if (!this._isEnabled || !this._body || this._isImmovable) return null;
 				const wi = this._inst.GetWorldInfo();
 				const body = this._body;
 				const worldScale = this._worldScale;
@@ -60428,7 +60270,7 @@ void main(void) {
 				const dvy = targetVy - curVy;
 				const dav = targetAv - curAv;
 
-				if (dist < 0.35 && Math.abs(da) < 0.01 && Math.hypot(dvx, dvy) < 4) return;
+				if (dist < 0.35 && Math.abs(da) < 0.01 && Math.hypot(dvx, dvy) < 4) return null;
 
 				let newX;
 				let newY;
@@ -60473,6 +60315,23 @@ void main(void) {
 				this._lastKnownX = wi.GetX();
 				this._lastKnownY = wi.GetY();
 				this._lastKnownAngle = wi.GetAngle();
+				return [newX - curX, newY - curY];
+			}
+			_ShiftBy(dx, dy) {
+				if (!this._isEnabled || !this._body || this._isImmovable) return;
+				if (!dx && !dy) return;
+				const wi = this._inst.GetWorldInfo();
+				const body = this._body;
+				const worldScale = this._worldScale;
+				const newX = wi.GetX() + dx;
+				const newY = wi.GetY() + dy;
+				wi.SetXY(newX, newY);
+				wi.SetBboxChanged();
+				const pos = body["GetPosition"]();
+				body["SetTransform"](GetTempVec2A(pos["get_x"]() + dx * worldScale, pos["get_y"]() + dy * worldScale), body["GetAngle"]());
+				body["SetAwake"](true);
+				this._lastKnownX = wi.GetX();
+				this._lastKnownY = wi.GetY();
 			}
 			_IsImmovable() {
 				return this._isImmovable
@@ -60689,25 +60548,11 @@ void main(void) {
 			get isImmovable() {
 				return map.get(this)._IsImmovable()
 			}
-			setKinematic(k) {
-				map.get(this)._SetKinematic(k)
-			}
-			stopKinematic() {
-				map.get(this)._StopKinematic()
-			}
-			driveKinematic(targetX, targetY, targetAngle) {
-				map.get(this)._DriveKinematic(targetX, targetY, targetAngle)
-			}
-			clampToAnchor(anchorX, anchorY, bodyAngle, bodyVx, bodyVy, maxDistPx) {
-				map.get(this)._ClampToAnchor(anchorX, anchorY, bodyAngle, bodyVx, bodyVy, maxDistPx)
-			}
 			reconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx) {
-				map.get(this)._ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx);
+				return map.get(this)._ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx);
 			}
-			setCollisionsWithInstance(iOtherInst, enabled) {
-				const otherInst = UnwrapIWorldInstance(this, iOtherInst);
-				const behInst = map.get(this);
-				behInst.GetBehavior().SetCollisionsEnabled(behInst.GetObjectClass(), otherInst.GetObjectClass(), !!enabled)
+			shiftBy(dx, dy) {
+				map.get(this)._ShiftBy(dx, dy);
 			}
 			set isPreventRotation(p) {
 				map.get(this)._SetPreventRotate(p)

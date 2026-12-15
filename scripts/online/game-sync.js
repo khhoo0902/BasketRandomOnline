@@ -7,9 +7,8 @@ import {
 	normalizeRad
 } from "./net.js";
 
-const LOGIC_HZ = 120;
-const LOGIC_STEP_MS = 1000 / LOGIC_HZ;
-const RENDER_STEP_MS = 1000 / 60;
+const LOGIC_HZ = 60;
+const FRAME_MS = 1000 / LOGIC_HZ;
 
 export function sanitizePlayerName(raw, fallback = "Player") {
 	const collapsed = String(raw || "").replace(/\s+/g, " ").trim();
@@ -166,17 +165,11 @@ class BasketRandomOnline {
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
 
-		// Fixed 120 Hz logic / 60 FPS render pacing state
+		// Fixed 60 Hz pacing state
 		this.lastStepMs = 0;
-		this.lastRafMs = 0;
-		this.logicAccumMs = 0;
-		this.lastRenderGateMs = 0;
 		this.fpsFrames = 0;
-		this.renderFrames = 0;
-		this.logicFrames = 0;
 		this.fpsLastMs = 0;
 		this.currentFps = 60;
-		this.currentLogicHz = LOGIC_HZ;
 
 		// Round & simulation tracking
 		this.roundId = 0;
@@ -278,10 +271,6 @@ class BasketRandomOnline {
 		return this.phase === "playing" && !this.localAway && !this.remoteAway;
 	}
 
-	getFixedDt() {
-		return 1 / LOGIC_HZ;
-	}
-
 	isGuestPhysicsLocked() {
 		return false;
 	}
@@ -294,49 +283,17 @@ class BasketRandomOnline {
 		return this.phase !== "playing" || this.isTabPaused();
 	}
 
-	getSubstepPlan(timestamp) {
-		if (!this.runtime) return { steps: 1, shouldRender: true };
+	shouldSkipRafTick(timestamp) {
+		if (!this.runtime) return false;
 		const now = timestamp || performance.now();
-
-		if (this.phase !== "playing" || this.isTabPaused()) {
-			this.lastRafMs = 0;
-			this.logicAccumMs = 0;
-			this.lastRenderGateMs = 0;
-			if (!this.lastStepMs) {
-				this.lastStepMs = now;
-				return { steps: 1, shouldRender: true };
-			}
-			const elapsed = now - this.lastStepMs;
-			if (elapsed < 15.1) {
-				return { steps: 0, shouldRender: false };
-			}
-			this.lastStepMs = elapsed > 40 ? now : this.lastStepMs + RENDER_STEP_MS;
-			return { steps: 1, shouldRender: true };
+		if (!this.lastStepMs) {
+			this.lastStepMs = now;
+			return false;
 		}
-
-		const elapsed = this.lastRafMs ? clamp(now - this.lastRafMs, 0, 50) : LOGIC_STEP_MS;
-		this.lastRafMs = now;
-		this.logicAccumMs += elapsed;
-		let steps = Math.floor(this.logicAccumMs / LOGIC_STEP_MS);
-		if (steps <= 0) {
-			return { steps: 0, shouldRender: false };
-		}
-		if (steps > 4) {
-			steps = 4;
-			this.logicAccumMs = 0;
-		} else {
-			this.logicAccumMs -= steps * LOGIC_STEP_MS;
-		}
-
-		let shouldRender = false;
-		if (!this.lastRenderGateMs || (now - this.lastRenderGateMs >= 15.2)) {
-			this.lastRenderGateMs = (!this.lastRenderGateMs || now - this.lastRenderGateMs > 40)
-				? now
-				: this.lastRenderGateMs + RENDER_STEP_MS;
-			shouldRender = true;
-			this.renderFrames++;
-		}
-		return { steps, shouldRender };
+		const elapsed = now - this.lastStepMs;
+		if (elapsed < 15.1) return true;
+		this.lastStepMs = elapsed > 40 ? now : this.lastStepMs + FRAME_MS;
+		return false;
 	}
 
 	overrideKeyDown(which) {
@@ -562,7 +519,7 @@ class BasketRandomOnline {
 			this.ui?.onDisconnected(reason);
 		};
 		this.peer.onRtt = (ms) => {
-			this.ui?.updateHud(ms, this.currentFps, this.peer?.transportMode || "p2p", this.currentLogicHz);
+			this.ui?.updateHud(ms, this.currentFps, this.peer?.transportMode || "p2p");
 			if (this.phase === "room") {
 				this.ui?.updateRoom?.(this.getRoomState());
 			}
@@ -668,9 +625,7 @@ class BasketRandomOnline {
 		this.hostGroupsLockedForRound = -1;
 		this.guestGroupsLockedForRound = -1;
 		this.remoteSeq = -1;
-		this.lastRafMs = 0;
-		this.logicAccumMs = 0;
-		this.lastRenderGateMs = 0;
+		this.lastStepMs = 0;
 		this.soundBitsThisTick = 0;
 		this.matchOverSent = false;
 		this.goalTimerStart = 0;
@@ -717,9 +672,7 @@ class BasketRandomOnline {
 		this.possessionMismatchSinceMs = 0;
 		this.hostGroupsLockedForRound = -1;
 		this.guestGroupsLockedForRound = -1;
-		this.lastRafMs = 0;
-		this.logicAccumMs = 0;
-		this.lastRenderGateMs = 0;
+		this.lastStepMs = 0;
 		this.guestAppliedBallZMode = 5;
 		this.guestGoalPlayedForRound = -1;
 		this.localRoomReady = false;
@@ -772,16 +725,7 @@ class BasketRandomOnline {
 	onBeforeLayoutStart(runtime) {
 		this.runtime = runtime;
 		const gv = runtime.globalVars;
-		gv.ScnRefreshRate = LOGIC_HZ;
-		gv.divideSmooth_Hz = 1.15;
-		gv.angularOffset_Hz = 40;
-		gv.angularForce_Hz = 90;
-		gv.jumpPower_Hz = 80;
-		gv.jumpAddForce_Hz = 3500;
-		gv.ballSpeed_Hz = 115;
-		gv.armAngleSpeed_Hz = 6;
-		gv.snowFrictionValue_Hz = 0;
-		gv.ballMaxHeight_Hz = 180;
+		gv.ScnRefreshRate = 60;
 		gv.menu = 1;
 		gv.CPU = 0;
 		gv.pause = 0;
@@ -803,7 +747,6 @@ class BasketRandomOnline {
 
 		if (this.phase === "playing") {
 			runtime.timeScale = this.isTabPaused() ? 0 : 1;
-			this._disablePlayerEnvCollisions(runtime);
 			const ground = runtime.objects.groundCollision?.getFirstInstance();
 			if (ground) ground.isCollisionEnabled = true;
 			const ball = runtime.objects.balls?.getFirstInstance();
@@ -817,53 +760,17 @@ class BasketRandomOnline {
 		}
 	}
 
-	_disablePlayerEnvCollisions(runtime) {
-		const objs = runtime.objects;
-		const envInsts = [
-			objs.potaP?.getFirstInstance(),
-			objs.potaP2?.getFirstInstance(),
-			objs.landPhysics2?.getFirstInstance()
-		];
-		const playerInsts = [
-			objs.body?.getFirstInstance(),
-			objs.head?.getFirstInstance(),
-			objs.body2?.getFirstInstance(),
-			objs.head2?.getFirstInstance(),
-			objs.body3?.getFirstInstance(),
-			objs.head3?.getFirstInstance(),
-			objs.body4?.getFirstInstance(),
-			objs.head4?.getFirstInstance()
-		];
-		for (const env of envInsts) {
-			const setCol = env?.behaviors?.Physics?.setCollisionsWithInstance;
-			if (!setCol) continue;
-			for (const p of playerInsts) {
-				if (p) {
-					try {
-						env.behaviors.Physics.setCollisionsWithInstance(p, false);
-					} catch (_) {}
-				}
-			}
-		}
-	}
-
 	onTick(runtime) {
 		this.runtime = runtime;
 		const now = performance.now();
 		this.fpsFrames++;
-		this.logicFrames++;
 		if (!this.fpsLastMs) this.fpsLastMs = now;
 		if (now - this.fpsLastMs >= 500) {
 			const spanMs = now - this.fpsLastMs;
-			this.currentLogicHz = Math.round((this.logicFrames * 1000) / spanMs);
-			this.currentFps = this.phase === "playing" && !this.isTabPaused()
-				? Math.round((this.renderFrames * 1000) / spanMs)
-				: Math.round((this.fpsFrames * 1000) / spanMs);
+			this.currentFps = Math.round((this.fpsFrames * 1000) / spanMs);
 			this.fpsFrames = 0;
-			this.renderFrames = 0;
-			this.logicFrames = 0;
 			this.fpsLastMs = now;
-			this.ui?.updateHud(this.peer?.rttMs || 0, this.currentFps, this.peer?.transportMode || "p2p", this.currentLogicHz);
+			this.ui?.updateHud(this.peer?.rttMs || 0, this.currentFps, this.peer?.transportMode || "p2p");
 		}
 
 		this._cleanupOriginalUI(runtime);
@@ -900,17 +807,12 @@ class BasketRandomOnline {
 		) {
 			return;
 		}
-		const isRelay = this.peer?.transportMode === "relay";
 		if (this.role === "host" && this.roundTicksElapsed >= 2) {
 			this.hostTick = (this.hostTick + 1) & 0xffff;
-			if (!isRelay || (this.hostTick & 1) === 0) {
-				this._packAndBroadcastHostState(this.runtime, performance.now());
-				this.soundBitsThisTick = 0;
-			}
+			this._packAndBroadcastHostState(this.runtime, performance.now());
+			this.soundBitsThisTick = 0;
 		}
 	}
-
-	onPrePhysicsTick() {}
 
 	onAfterRender() {
 		if (this.phase !== "playing" || !this.runtime || this.waitingForLayoutStart) {
@@ -940,22 +842,6 @@ class BasketRandomOnline {
 		this.ui?.updateNameTags?.(coords, this.hostName, this.guestName);
 	}
 
-	_clampLocalHeads(runtime) {
-		const objs = runtime.objects;
-		const pairs = [
-			[objs.body?.getFirstInstance(), objs.head?.getFirstInstance()],
-			[objs.body2?.getFirstInstance(), objs.head2?.getFirstInstance()],
-			[objs.body3?.getFirstInstance(), objs.head3?.getFirstInstance()],
-			[objs.body4?.getFirstInstance(), objs.head4?.getFirstInstance()]
-		];
-		for (const [b, h] of pairs) {
-			if (!b || !h || !h.behaviors?.Physics?.clampToAnchor) continue;
-			const [nx, ny] = b.getImagePoint("head");
-			const vel = b.behaviors?.Physics?.getVelocity?.() || [0, 0];
-			h.behaviors.Physics.clampToAnchor(nx, ny, b.angle, vel[0] || 0, vel[1] || 0, 2.5);
-		}
-	}
-
 	_tickHost(runtime, now) {
 		const gv = runtime.globalVars;
 		gv.CPU = 0;
@@ -966,7 +852,6 @@ class BasketRandomOnline {
 				this.hostGroupsLockedForRound = this.roundId;
 				this._setGroupsActive(HOST_DISABLED_GROUPS, false);
 			}
-			this._clampLocalHeads(runtime);
 		}
 
 		if (!this.goalBroadcastSentForRound && gv.goal === 1 && (gv.p1Score !== this.prevP1Score || gv.p2Score !== this.prevP2Score)) {
@@ -1174,7 +1059,6 @@ class BasketRandomOnline {
 		if (this.latestHostSnap) {
 			this._reconcileGuestFromHost(runtime, this.latestHostSnap, now);
 		}
-		this._clampLocalHeads(runtime);
 	}
 
 	_applyBallLineZOrder(runtime, zMode) {
@@ -1230,18 +1114,6 @@ class BasketRandomOnline {
 			objs.body3?.getFirstInstance(),
 			objs.body4?.getFirstInstance()
 		];
-		for (let i = 0; i < 4; i++) {
-			const inst = bodyInsts[i];
-			if (!inst || !inst.behaviors?.Physics?.reconcileBody) continue;
-			const b = snap.bodies[i];
-			const p = predPos(b);
-			const isLeft = i >= 2;
-			const posBlend = isLeft ? (inGuestGrace ? 0.03 : 0.12) : 0.22;
-			const velBlend = isLeft ? (inGuestGrace ? 0.05 : 0.16) : 0.28;
-			const snapDist = isLeft ? (inGuestGrace ? 55 : 34) : 26;
-			inst.behaviors.Physics.reconcileBody(p.x, p.y, p.a, b.vx, b.vy, b.av, posBlend, velBlend, snapDist);
-		}
-
 		const headInsts = [
 			objs.head?.getFirstInstance(),
 			objs.head2?.getFirstInstance(),
@@ -1249,15 +1121,18 @@ class BasketRandomOnline {
 			objs.head4?.getFirstInstance()
 		];
 		for (let i = 0; i < 4; i++) {
-			const inst = headInsts[i];
+			const inst = bodyInsts[i];
 			if (!inst || !inst.behaviors?.Physics?.reconcileBody) continue;
-			const h = snap.heads[i];
 			const b = snap.bodies[i];
+			const p = predPos(b);
 			const isLeft = i >= 2;
-			const bodyPosBlend = isLeft ? (inGuestGrace ? 0.03 : 0.12) : 0.22;
-			const hx = h.x + clamp(b.vx * predSec, -14, 14);
-			const hy = h.y + clamp(b.vy * predSec, -14, 14);
-			inst.behaviors.Physics.reconcileBody(hx, hy, h.a, b.vx, b.vy, 0, bodyPosBlend * 0.65, 0.10, 24);
+			const posBlend = isLeft ? (inGuestGrace ? 0.03 : 0.10) : 0.20;
+			const velBlend = isLeft ? (inGuestGrace ? 0.05 : 0.14) : 0.24;
+			const snapDist = isLeft ? (inGuestGrace ? 55 : 36) : 28;
+			const delta = inst.behaviors.Physics.reconcileBody(p.x, p.y, p.a, b.vx, b.vy, b.av, posBlend, velBlend, snapDist);
+			if (delta && headInsts[i]?.behaviors?.Physics?.shiftBy) {
+				headInsts[i].behaviors.Physics.shiftBy(delta[0], delta[1]);
+			}
 		}
 
 		const armInsts = [
@@ -1266,15 +1141,6 @@ class BasketRandomOnline {
 			objs.arm3?.getFirstInstance(),
 			objs.arm4?.getFirstInstance()
 		];
-		for (let i = 0; i < 4; i++) {
-			const arm = armInsts[i];
-			if (!arm) continue;
-			if (i < 2) {
-				arm.angle = angleLerp(arm.angle, snap.armAngles[i], 0.25);
-			} else if (!inGuestGrace) {
-				arm.angle = angleLerp(arm.angle, snap.armAngles[i], 0.14);
-			}
-		}
 
 		const ball = objs.balls?.getFirstInstance();
 		if (ball && (snap.flags & 128)) {
@@ -1484,10 +1350,6 @@ class BasketRandomOnline {
 			this.ui?.setTabPause(true, this.localAway, this.remoteAway);
 		} else {
 			this.lastStepMs = 0;
-			this.lastRafMs = 0;
-			this.logicAccumMs = 0;
-			this.lastRenderGateMs = 0;
-			this.lastRenderTimeMs = 0;
 			if (this.runtime) {
 				this.runtime.timeScale = this.pauseSavedTimeScale || 1;
 			}

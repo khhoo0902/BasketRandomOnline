@@ -54,6 +54,12 @@ const nameTagEls = [
 	document.getElementById("tag-p4")
 ];
 const lastTagTexts = ["", "", "", ""];
+const lastTagPos = [
+	{ x: NaN, y: NaN },
+	{ x: NaN, y: NaN },
+	{ x: NaN, y: NaN },
+	{ x: NaN, y: NaN }
+];
 
 const gameoverTitle = document.getElementById("gameover-title");
 const gameoverScore = document.getElementById("gameover-score");
@@ -258,6 +264,8 @@ function hideNameTags() {
 	playerNameLayer.hidden = true;
 	for (let i = 0; i < 4; i++) {
 		if (!nameTagEls[i].hidden) nameTagEls[i].hidden = true;
+		lastTagPos[i].x = NaN;
+		lastTagPos[i].y = NaN;
 	}
 }
 
@@ -296,7 +304,12 @@ function updateNameTags(coords, hostName, guestName) {
 		placed.push({ x, y });
 
 		if (el.hidden) el.hidden = false;
-		el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+		const prevPos = lastTagPos[i];
+		if (!(Math.abs(x - prevPos.x) < 0.25 && Math.abs(y - prevPos.y) < 0.25)) {
+			prevPos.x = x;
+			prevPos.y = y;
+			el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+		}
 	}
 
 	if (playerNameLayer.hidden !== !anyVisible) {
@@ -481,9 +494,9 @@ const uiBridge = {
 		hudRole.className = role === "host" ? "hud-pill team-right" : "hud-pill team-left";
 		onlineHud.hidden = false;
 	},
-	updateHud(rttMs, fps, transportMode = "p2p", logicHz = 120) {
+	updateHud(rttMs, fps, transportMode = "p2p") {
 		const modeLabel = transportMode === "relay" ? "Relay" : "P2P";
-		hudNet.textContent = `${rttMs || 0} ms · ${modeLabel} · ${logicHz || 120}Hz/${fps || 60}FPS`;
+		hudNet.textContent = `${rttMs || 0} ms · ${modeLabel} · ${fps || 60} FPS`;
 	},
 	updateNameTags(coords, hostName, guestName) {
 		updateNameTags(coords, hostName, guestName);

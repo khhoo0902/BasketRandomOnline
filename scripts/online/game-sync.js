@@ -2,7 +2,9 @@ import {
 	OnlinePeer,
 	MSG_INPUT,
 	MSG_STATE,
+	MSG_GUEST_STATE,
 	decodeStatePacket,
+	decodeGuestStatePacket,
 	normalizeRad
 } from "./net.js";
 
@@ -43,21 +45,17 @@ const DISABLED_TOUCH_NAMES = new Set([
 	"ADS_getItOnGoogle"
 ]);
 
-const HOST_ONLY_GROUPS = [
+const HOST_DISABLED_GROUPS = ["P3", "P4"];
+
+const GUEST_DISABLED_GROUPS = [
 	"P1",
 	"P2",
-	"P3",
-	"P4",
 	"Control P1",
 	"Control P2",
-	"Control P3",
-	"Control P4",
 	"Arm P1",
 	"Arm P2",
 	"Arm P3",
 	"Arm P4",
-	"Control",
-	"Players",
 	"Ball",
 	"Goal",
 	"CPU",
@@ -161,7 +159,6 @@ class BasketRandomOnline {
 		this.phase = "lobby"; // "lobby" | "playing" | "gameover"
 		this.role = null; // "host" | "guest"
 		this.pin = "";
-		this.fairMode = true;
 
 		// Fixed 60 Hz pacing state
 		this.lastStepMs = 0;
@@ -175,6 +172,8 @@ class BasketRandomOnline {
 		this.pendingSeed = null;
 		this.waitingForLayoutStart = false;
 		this.guestGroupsLockedForRound = -1;
+		this.hostSplitLockedForRound = -1;
+		this.hasGuestStateForRound = -1;
 		this.roundTicksElapsed = 0;
 		this.soundBitsThisTick = 0;
 		this.matchOverSent = false;
@@ -195,17 +194,27 @@ class BasketRandomOnline {
 		this.localKeysDown = new Set();
 		this.localPointerDown = false;
 		this.localJump = false;
-		this.effectiveHostJump = false;
-		this.hostInputQueue = [];
 		this.inputSeq = 0;
 		this.inputHistoryBits = 0;
 		this.keepaliveTimer = null;
 		this.edgeBurstTimer = null;
 
-		// Remote guest input state (read by Host)
+		// Remote guest state (received by Host)
 		this.remoteJump = false;
 		this.remoteSeq = -1;
 		this.remoteLastRecvMs = 0;
+		this.guestTransforms = Array.from({ length: 6 }, () => ({ x: 0, y: 0, a: 0 }));
+
+		// Preallocated guest transform packet payload (sent by Guest)
+		this._txGuestTransforms = Array.from({ length: 6 }, () => ({ x: 0, y: 0, a: 0 }));
+		this._txGuestState = {
+			roundId: 0,
+			seq: 0,
+			pressed: false,
+			historyBits: 0,
+			clientTimeMs: 0,
+			transforms: this._txGuestTransforms
+		};
 
 		// Guest snapshot ring buffer & adaptive interpolation
 		this.snapshots = [];
@@ -257,14 +266,6 @@ class BasketRandomOnline {
 		this.ui = ui;
 	}
 
-	setFairMode(enabled) {
-		this.fairMode = !!enabled;
-		if (!this.fairMode) {
-			this.hostInputQueue.length = 0;
-			this.effectiveHostJump = this.localJump;
-		}
-	}
-
 	isOnlineActive() {
 		return this.phase === "playing" && (this.role === "host" || this.role === "guest") && !this.isTabPaused();
 	}
@@ -274,7 +275,7 @@ class BasketRandomOnline {
 	}
 
 	isGuestPhysicsLocked() {
-		return this.role === "guest" && this.phase === "playing";
+		return false;
 	}
 
 	isTabPaused() {
@@ -301,9 +302,17 @@ class BasketRandomOnline {
 	}
 
 	overrideKeyDown(which) {
-		if (this.role !== "host" || this.phase !== "playing" || this.isTabPaused()) return false;
-		if (which === 38 || which === "ArrowUp") return this.effectiveHostJump;
-		if (which === 87 || which === "KeyW") return this.remoteJump;
+		if (this.phase !== "playing" || this.isTabPaused()) return false;
+		if (this.role === "host") {
+			if (which === 38 || which === "ArrowUp") return this.localJump;
+			if (which === 87 || which === "KeyW") return this.remoteJump;
+			return false;
+		}
+		if (this.role === "guest") {
+			if (which === 87 || which === "KeyW") return this.localJump;
+			if (which === 38 || which === "ArrowUp") return false;
+			return false;
+		}
 		return false;
 	}
 
@@ -396,8 +405,6 @@ class BasketRandomOnline {
 		this.localKeysDown.clear();
 		this.localPointerDown = false;
 		this.localJump = false;
-		this.effectiveHostJump = false;
-		this.hostInputQueue.length = 0;
 		this.remoteJump = false;
 		if (this.edgeBurstTimer) {
 			clearTimeout(this.edgeBurstTimer);
@@ -420,6 +427,9 @@ class BasketRandomOnline {
 		}
 		this._clearAllInputs();
 		this.remoteSeq = -1;
+		this.hostSplitLockedForRound = -1;
+		this.hasGuestStateForRound = -1;
+		this.guestGroupsLockedForRound = -1;
 		this.snapshots.length = 0;
 		this.hasRenderTick = false;
 		this.lastSoundTick = -1;
@@ -448,10 +458,11 @@ class BasketRandomOnline {
 			this.ui?.onDisconnected(reason);
 		};
 		this.peer.onRtt = (ms) => {
-			this.ui?.updateHud(ms, this.currentFps);
+			this.ui?.updateHud(ms, this.currentFps, this.peer?.transportMode || "p2p");
 		};
 		this.peer.onConnected = () => {
 			this.ui?.onPaired(this.role, this.pin);
+			this.ui?.updateHud(this.peer?.rttMs || 0, this.currentFps, this.peer?.transportMode || "p2p");
 			if (this.role === "host") {
 				setTimeout(() => {
 					if (this.peer && this.peer.connected) {
@@ -465,6 +476,8 @@ class BasketRandomOnline {
 		this.peer.onFastMessage = (msgType, dv) => {
 			if (msgType === MSG_INPUT && this.role === "host") {
 				this._onHostReceiveInput(dv);
+			} else if (msgType === MSG_GUEST_STATE && this.role === "host") {
+				this._onHostReceiveGuestState(dv);
 			} else if (msgType === MSG_STATE && this.role === "guest") {
 				this._onGuestReceiveState(dv);
 			}
@@ -512,6 +525,9 @@ class BasketRandomOnline {
 		this.roundId = (this.roundId + 1) & 0xff;
 		if (this.roundId === 0) this.roundId = 1;
 		this.hostTick = 0;
+		this.hostSplitLockedForRound = -1;
+		this.hasGuestStateForRound = -1;
+		this.remoteSeq = -1;
 		this.soundBitsThisTick = 0;
 		this.matchOverSent = false;
 		this.goalTimerStart = 0;
@@ -647,7 +663,7 @@ class BasketRandomOnline {
 			this.currentFps = Math.round((this.fpsFrames * 1000) / (now - this.fpsLastMs));
 			this.fpsFrames = 0;
 			this.fpsLastMs = now;
-			this.ui?.updateHud(this.peer?.rttMs || 0, this.currentFps);
+			this.ui?.updateHud(this.peer?.rttMs || 0, this.currentFps, this.peer?.transportMode || "p2p");
 		}
 
 		this._cleanupOriginalUI(runtime);
@@ -677,18 +693,20 @@ class BasketRandomOnline {
 
 	onPostTick() {
 		if (
-			this.role !== "host" ||
 			this.phase !== "playing" ||
 			this.waitingForLayoutStart ||
 			this.isTabPaused() ||
-			this.roundTicksElapsed < 1 ||
 			!this.runtime
 		) {
 			return;
 		}
-		this.hostTick = (this.hostTick + 1) & 0xffff;
-		this._packAndBroadcastHostState(this.runtime, performance.now());
-		this.soundBitsThisTick = 0;
+		if (this.role === "host" && this.roundTicksElapsed >= 1) {
+			this.hostTick = (this.hostTick + 1) & 0xffff;
+			this._packAndBroadcastHostState(this.runtime, performance.now());
+			this.soundBitsThisTick = 0;
+		} else if (this.role === "guest" && this.roundTicksElapsed >= 2) {
+			this._packAndSendGuestState(this.runtime, performance.now());
+		}
 	}
 
 	_tickHost(runtime, now) {
@@ -696,13 +714,42 @@ class BasketRandomOnline {
 		gv.CPU = 0;
 		gv.menu = 1;
 
-		// Drain Fair Ping Sync input delay queue
-		if (!this.fairMode) {
-			this.hostInputQueue.length = 0;
-			this.effectiveHostJump = this.localJump;
-		} else {
-			while (this.hostInputQueue.length && this.hostInputQueue[0].targetTime <= now) {
-				this.effectiveHostJump = this.hostInputQueue.shift().value;
+		if (this.roundTicksElapsed >= 2) {
+			if (this.hostSplitLockedForRound !== this.roundId) {
+				this.hostSplitLockedForRound = this.roundId;
+				this._setGroupsActive(HOST_DISABLED_GROUPS, false);
+				const objs = runtime.objects;
+				const lockBodies = [
+					objs.body3?.getFirstInstance(),
+					objs.body4?.getFirstInstance(),
+					objs.head3?.getFirstInstance(),
+					objs.head4?.getFirstInstance()
+				];
+				for (const inst of lockBodies) {
+					if (inst?.behaviors?.Physics) {
+						inst.behaviors.Physics.isImmovable = true;
+					}
+				}
+			}
+
+			if (this.hasGuestStateForRound === this.roundId) {
+				const objs = runtime.objects;
+				const guestParts = [
+					objs.body3?.getFirstInstance(),
+					objs.body4?.getFirstInstance(),
+					objs.head3?.getFirstInstance(),
+					objs.head4?.getFirstInstance(),
+					objs.arm3?.getFirstInstance(),
+					objs.arm4?.getFirstInstance()
+				];
+				for (let i = 0; i < 6; i++) {
+					const inst = guestParts[i];
+					if (!inst) continue;
+					const t = this.guestTransforms[i];
+					inst.x = t.x;
+					inst.y = t.y;
+					inst.angle = t.a;
+				}
 			}
 		}
 
@@ -843,6 +890,24 @@ class BasketRandomOnline {
 		}
 	}
 
+	_onHostReceiveGuestState(dv) {
+		if (dv.byteLength < 44) return;
+		const gs = decodeGuestStatePacket(dv);
+		if (gs.roundId !== this.roundId) return;
+		const diff = (gs.seq - this.remoteSeq + 65536) & 0xffff;
+		if (this.remoteSeq === -1 || (diff > 0 && diff < 32768) || diff === 0) {
+			this.remoteSeq = gs.seq;
+			this.remoteJump = gs.pressed;
+			this.remoteLastRecvMs = performance.now();
+			for (let i = 0; i < 6; i++) {
+				this.guestTransforms[i].x = gs.transforms[i].x;
+				this.guestTransforms[i].y = gs.transforms[i].y;
+				this.guestTransforms[i].a = gs.transforms[i].a;
+			}
+			this.hasGuestStateForRound = this.roundId;
+		}
+	}
+
 	_onGuestReceiveState(dv) {
 		if (dv.byteLength < 116) return;
 		const snap = decodeStatePacket(dv);
@@ -860,8 +925,12 @@ class BasketRandomOnline {
 
 		if (snap.soundBits && snap.tick !== this.lastSoundTick) {
 			this.lastSoundTick = snap.tick;
-			// Skip press (2) since Guest plays it immediately on keypress; skip goasoc (128) if goalText handles it
-			const skipMask = 2 | (this.guestGoalPlayedForRound === this.roundId ? 128 : 0);
+			// Skip press (2) and Guest's own jump (1 unless P1 is jumping) since Guest runs Control locally;
+			// skip goasoc (128) if goalText already played it.
+			const skipMask =
+				2 |
+				((snap.flags & 1) ? 0 : 1) |
+				(this.guestGoalPlayedForRound === this.roundId ? 128 : 0);
 			this.guestSound.playBits(snap.soundBits, skipMask);
 
 			if ((snap.soundBits & (8 | 16 | 256)) && this.runtime) {
@@ -893,9 +962,65 @@ class BasketRandomOnline {
 		// Wait until Tick 1's OnLayoutStart finishes pinning outlines & skins before disabling Host groups or moving bodies
 		if (this.roundTicksElapsed < 2) return;
 
+		const objs = runtime.objects;
 		if (this.guestGroupsLockedForRound !== this.roundId) {
 			this.guestGroupsLockedForRound = this.roundId;
-			this._setGroupsActive(HOST_ONLY_GROUPS, false);
+			this._setGroupsActive(GUEST_DISABLED_GROUPS, false);
+			const lockBodies = [
+				objs.body?.getFirstInstance(),
+				objs.body2?.getFirstInstance(),
+				objs.head?.getFirstInstance(),
+				objs.head2?.getFirstInstance()
+			];
+			for (const inst of lockBodies) {
+				if (inst?.behaviors?.Physics) {
+					inst.behaviors.Physics.isImmovable = true;
+				}
+			}
+			const ball = objs.balls?.getFirstInstance();
+			if (ball?.behaviors?.Physics) {
+				ball.behaviors.Physics.isEnabled = false;
+			}
+		}
+
+		// Keep Guest's Left Team arms attached to their bodies and clear grab vars since Host owns ball physics
+		const b3 = objs.body3?.getFirstInstance();
+		const b4 = objs.body4?.getFirstInstance();
+		const a3 = objs.arm3?.getFirstInstance();
+		const a4 = objs.arm4?.getFirstInstance();
+		const hc3 = objs.handCollision3?.getFirstInstance();
+		const hc4 = objs.handCollision4?.getFirstInstance();
+		if (b3 && a3) {
+			const [ax, ay] = b3.getImagePoint("arm1");
+			a3.x = ax;
+			a3.y = ay;
+			if (a3.instVars) {
+				a3.instVars.have = 0;
+				a3.instVars.ready = 0;
+			}
+			if (hc3) {
+				const [hx, hy] = a3.getImagePoint(1);
+				hc3.x = hx;
+				hc3.y = hy;
+			}
+		}
+		if (b4 && a4) {
+			const [ax, ay] = b4.getImagePoint("arm1");
+			a4.x = ax;
+			a4.y = ay;
+			if (a4.instVars) {
+				a4.instVars.have = 0;
+				a4.instVars.ready = 0;
+			}
+			if (hc4) {
+				const [hx, hy] = a4.getImagePoint(1);
+				hc4.x = hx;
+				hc4.y = hy;
+			}
+		}
+		const ball = objs.balls?.getFirstInstance();
+		if (ball?.behaviors?.Physics && ball.behaviors.Physics.isEnabled) {
+			ball.behaviors.Physics.isEnabled = false;
 		}
 
 		const buf = this.snapshots;
@@ -947,24 +1072,28 @@ class BasketRandomOnline {
 		const objs = runtime.objects;
 		const b1 = objs.body?.getFirstInstance();
 		const b2 = objs.body2?.getFirstInstance();
-		const b3 = objs.body3?.getFirstInstance();
-		const b4 = objs.body4?.getFirstInstance();
 		const h1 = objs.head?.getFirstInstance();
 		const h2 = objs.head2?.getFirstInstance();
-		const h3 = objs.head3?.getFirstInstance();
-		const h4 = objs.head4?.getFirstInstance();
 		const a1 = objs.arm?.getFirstInstance();
 		const a2 = objs.arm2?.getFirstInstance();
 		const a3 = objs.arm3?.getFirstInstance();
 		const a4 = objs.arm4?.getFirstInstance();
 
-		const parts = [b1, b2, b3, b4, h1, h2, h3, h4, a1, a2, a3, a4];
+		// Split-Authority: only sync Right Team [0, 1, 4, 5, 8, 9] from Host; Left Team runs locally!
+		const rightTeamParts = [
+			[0, b1],
+			[1, b2],
+			[4, h1],
+			[5, h2],
+			[8, a1],
+			[9, a2]
+		];
 
-		for (let i = 0; i < 12; i++) {
-			const inst = parts[i];
+		for (let i = 0; i < rightTeamParts.length; i++) {
+			const [idx, inst] = rightTeamParts[i];
 			if (!inst) continue;
-			const p0 = s0.transforms[i];
-			const p1 = s1.transforms[i];
+			const p0 = s0.transforms[idx];
+			const p1 = s1.transforms[idx];
 			inst.x = lerp(p0.x, p1.x, alpha);
 			inst.y = lerp(p0.y, p1.y, alpha);
 			inst.angle = angleLerp(p0.a, p1.a, alpha);
@@ -1012,9 +1141,20 @@ class BasketRandomOnline {
 
 		const ball = objs.balls?.getFirstInstance();
 		if (ball && (s1.flags & 128)) {
+			const held = (s1.flags & 8) !== 0;
+			const zMode = (s1.flags >> 4) & 7;
+			if (ball.instVars) {
+				ball.instVars.hold = held ? 1 : 0;
+				ball.instVars.who = held && zMode >= 1 && zMode <= 4 ? zMode : 0;
+			}
+
 			let bx = lerp(s0.ball.x, s1.ball.x, alpha);
 			let by = lerp(s0.ball.y, s1.ball.y, alpha);
-			if (extrapTicks > 0) {
+			if (held && zMode === 3 && a3) {
+				[bx, by] = a3.getImagePoint(1);
+			} else if (held && zMode === 4 && a4) {
+				[bx, by] = a4.getImagePoint(1);
+			} else if (extrapTicks > 0) {
 				const extrapSec = (extrapTicks / 60) * hostTs;
 				bx += s1.ball.vx * extrapSec;
 				by += s1.ball.vy * extrapSec;
@@ -1023,9 +1163,6 @@ class BasketRandomOnline {
 			ball.x = bx;
 			ball.y = by;
 			ball.angle = ba;
-			if (ball.instVars) {
-				ball.instVars.hold = (s1.flags & 8) ? 1 : 0;
-			}
 
 			const ballCol = objs.ballCol?.getFirstInstance();
 			if (ballCol) {
@@ -1039,7 +1176,6 @@ class BasketRandomOnline {
 				ballLine.y = by;
 				ballLine.angle = ba;
 
-				const zMode = (s1.flags >> 4) & 7;
 				if (zMode !== this.guestAppliedBallZMode) {
 					this.guestAppliedBallZMode = zMode;
 					let zTarget = null;
@@ -1066,7 +1202,6 @@ class BasketRandomOnline {
 
 		const gv = runtime.globalVars;
 		gv.P1Control = s1.flags & 1 ? 1 : 0;
-		gv.P2Control = s1.flags & 2 ? 1 : 0;
 		gv.goal = s1.flags & 4 ? 1 : 0;
 		if (gv.p1Score !== s1.p1Score || gv.p2Score !== s1.p2Score) {
 			gv.p1Score = s1.p1Score;
@@ -1222,26 +1357,10 @@ class BasketRandomOnline {
 				!document.querySelector("dialog[open]") &&
 				(this.localKeysDown.size > 0 || this.localPointerDown);
 			if (next !== this.localJump) {
-				const wasDown = this.localJump;
 				this.localJump = next;
 				this.guestSound.unlock();
 
-				if (this.role === "host") {
-					const rtt = this.peer?.rttMs || 0;
-					if (this.fairMode && rtt > 4) {
-						const delayMs = clamp(Math.round(rtt * 0.6), 0, 75);
-						this.hostInputQueue.push({
-							targetTime: performance.now() + delayMs,
-							value: next
-						});
-					} else {
-						this.hostInputQueue.length = 0;
-						this.effectiveHostJump = next;
-					}
-				} else if (this.role === "guest" && this.peer?.connected) {
-					if (next && !wasDown) {
-						this.guestSound.playBits(2); // Instant local button click feedback
-					}
+				if (this.role === "guest" && this.peer?.connected) {
 					this._sendGuestInputNow();
 					if (this.edgeBurstTimer) clearTimeout(this.edgeBurstTimer);
 					this.edgeBurstTimer = setTimeout(() => {
@@ -1290,6 +1409,37 @@ class BasketRandomOnline {
 			this.localPointerDown = false;
 			recomputeLocalJump();
 		});
+	}
+
+	_packAndSendGuestState(runtime, now) {
+		if (!this.peer || !this.peer.connected) return;
+		const objs = runtime.objects;
+		const parts = [
+			objs.body3?.getFirstInstance(),
+			objs.body4?.getFirstInstance(),
+			objs.head3?.getFirstInstance(),
+			objs.head4?.getFirstInstance(),
+			objs.arm3?.getFirstInstance(),
+			objs.arm4?.getFirstInstance()
+		];
+		for (let i = 0; i < 6; i++) {
+			const inst = parts[i];
+			const t = this._txGuestTransforms[i];
+			if (inst) {
+				t.x = inst.x;
+				t.y = inst.y;
+				t.a = inst.angle;
+			}
+		}
+		this.inputSeq = (this.inputSeq + 1) & 0xffff;
+		this.inputHistoryBits = ((this.inputHistoryBits << 1) | (this.localJump ? 1 : 0)) & 0xff;
+		const gs = this._txGuestState;
+		gs.roundId = this.roundId;
+		gs.seq = this.inputSeq;
+		gs.pressed = this.localJump;
+		gs.historyBits = this.inputHistoryBits;
+		gs.clientTimeMs = Math.floor(now) & 0xffff;
+		this.peer.packAndSendGuestState(gs);
 	}
 
 	_sendGuestInputNow() {

@@ -15,7 +15,6 @@ const copyLinkBtn = document.getElementById("copy-link-btn");
 const lobbyStatus = document.getElementById("lobby-status");
 const createRoomBtn = document.getElementById("create-room-btn");
 const cancelWaitBtn = document.getElementById("cancel-wait-btn");
-const fairModeCheckbox = document.getElementById("fair-mode-checkbox");
 const joinForm = document.getElementById("join-form");
 const pinInput = document.getElementById("pin-input");
 const joinRoomBtn = document.getElementById("join-room-btn");
@@ -225,8 +224,9 @@ const uiBridge = {
 		hudRole.className = role === "host" ? "hud-pill team-right" : "hud-pill team-left";
 		onlineHud.hidden = false;
 	},
-	updateHud(rttMs, fps) {
-		hudNet.textContent = `${rttMs || 0} ms · ${fps || 60} FPS`;
+	updateHud(rttMs, fps, transportMode = "p2p") {
+		const modeLabel = transportMode === "relay" ? "Relay" : "P2P";
+		hudNet.textContent = `${rttMs || 0} ms · ${modeLabel} · ${fps || 60} FPS`;
 	},
 	setTabPause(paused, localAway, remoteAway) {
 		if (!paused) {
@@ -265,13 +265,6 @@ const uiBridge = {
 };
 
 brOnline.registerUI(uiBridge);
-
-if (fairModeCheckbox) {
-	brOnline.setFairMode(fairModeCheckbox.checked);
-	fairModeCheckbox.addEventListener("change", () => {
-		brOnline.setFairMode(fairModeCheckbox.checked);
-	});
-}
 
 const params = new URLSearchParams(window.location.search);
 const urlPin = (params.get("pin") || "").replace(/\D+/g, "").slice(0, 6);

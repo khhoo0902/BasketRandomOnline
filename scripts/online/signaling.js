@@ -48,17 +48,18 @@ function buildConnectPacket(clientId) {
 	return buildMqttPacket(0x10, [proto, cid]);
 }
 
-function buildSubscribePacket(packetId, topic) {
-	const pid = new Uint8Array([(packetId >> 8) & 0xff, packetId & 0xff]);
-	const tf = encodeUtf8String(topic);
-	const qos = new Uint8Array([0x00]);
-	return buildMqttPacket(0x82, [pid, tf, qos]);
+function buildSubscribePacket(packetId, topics) {
+	const parts = [new Uint8Array([(packetId >> 8) & 0xff, packetId & 0xff])];
+	for (const topic of topics) {
+		parts.push(encodeUtf8String(topic));
+		parts.push(new Uint8Array([0x00]));
+	}
+	return buildMqttPacket(0x82, parts);
 }
 
-function buildPublishPacket(topic, payloadStr) {
+function buildPublishBytesPacket(topic, payloadBytes) {
 	const t = encodeUtf8String(topic);
-	const p = encoder.encode(payloadStr);
-	return buildMqttPacket(0x30, [t, p]);
+	return buildMqttPacket(0x30, [t, payloadBytes]);
 }
 
 function concatBytes(a, b) {
@@ -70,13 +71,14 @@ function concatBytes(a, b) {
 }
 
 class MqttSocketTransport {
-	constructor(url, topic, clientId, onReady, onPayload, onError) {
+	constructor(url, topics, clientId, onReady, onPacket, onError, onClose = null) {
 		this.url = url;
-		this.topic = topic;
+		this.topics = topics;
 		this.clientId = clientId;
 		this.onReady = onReady;
-		this.onPayload = onPayload;
+		this.onPacket = onPacket;
 		this.onError = onError;
+		this.onClose = onClose;
 		this.ws = null;
 		this.ready = false;
 		this.closed = false;
@@ -127,6 +129,9 @@ class MqttSocketTransport {
 				clearInterval(this.pingTimer);
 				this.pingTimer = null;
 			}
+			if (!this.closed && this.onClose) {
+				this.onClose(this);
+			}
 		};
 	}
 
@@ -155,10 +160,9 @@ class MqttSocketTransport {
 			this.buf = this.buf.subarray(pos + remLen);
 
 			if (type === 2) {
-				// CONNACK
 				clearTimeout(connectTimeout);
 				if (payload.length >= 2 && payload[1] === 0) {
-					this.ws.send(buildSubscribePacket(1, this.topic));
+					this.ws.send(buildSubscribePacket(1, this.topics));
 					this.pingTimer = setInterval(() => {
 						if (this.ws && this.ws.readyState === WebSocket.OPEN) {
 							this.ws.send(new Uint8Array([0xc0, 0x00]));
@@ -168,33 +172,35 @@ class MqttSocketTransport {
 					this.onError(new Error("MQTT CONNACK rejected"));
 				}
 			} else if (type === 9) {
-				// SUBACK
 				if (!this.ready) {
 					this.ready = true;
 					this.onReady(this);
 				}
 			} else if (type === 3) {
-				// PUBLISH
 				const qos = (header >> 1) & 0x03;
 				if (payload.length >= 2) {
 					const topicLen = (payload[0] << 8) | payload[1];
+					const topicStr = decoder.decode(payload.subarray(2, 2 + topicLen));
 					let pOffset = 2 + topicLen;
 					if (qos > 0) pOffset += 2;
 					if (pOffset <= payload.length) {
-						const bodyStr = decoder.decode(payload.subarray(pOffset));
-						this.onPayload(bodyStr);
+						this.onPacket(topicStr, payload.subarray(pOffset));
 					}
 				}
 			}
 		}
 	}
 
-	publish(str) {
+	publishBytes(topic, bytes) {
 		if (!this.ready || this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
 			return false;
 		}
-		this.ws.send(buildPublishPacket(this.topic, str));
+		this.ws.send(buildPublishBytesPacket(topic, bytes));
 		return true;
+	}
+
+	publishString(topic, str) {
+		return this.publishBytes(topic, encoder.encode(str));
 	}
 
 	close() {
@@ -212,19 +218,27 @@ class MqttSocketTransport {
 }
 
 export class RoomSignaling {
-	constructor(pin, selfId) {
+	constructor(pin, selfId, role = "host") {
 		this.pin = String(pin);
 		this.selfId = selfId;
-		this.topic = `br-online/v1/room/${this.pin}`;
+		this.role = role;
+		this.roomTopic = `br-online/v1/room/${this.pin}`;
+		this.binRecvTopic = `br-online/v1/bin/${this.pin}/${role === "host" ? "g2h" : "h2g"}`;
+		this.binSendTopic = `br-online/v1/bin/${this.pin}/${role === "host" ? "h2g" : "g2h"}`;
 		this.closed = false;
 		this.seenIds = new Set();
 		this.pendingOut = [];
 		this.transports = [];
+		this.primaryRelay = null;
+		this.relayMode = false;
+		this.preferredBrokerMatched = true;
 		this.readyCount = 0;
 		this.bc = null;
 		this.onMessage = null;
+		this.onBinaryMessage = null;
 		this.onReady = null;
 		this.onStatus = null;
+		this.onRelayClosed = null;
 
 		this._initBroadcastChannel();
 		this._initMqtt();
@@ -235,8 +249,11 @@ export class RoomSignaling {
 		try {
 			this.bc = new BroadcastChannel(`br-online-pin-${this.pin}`);
 			this.bc.onmessage = (evt) => {
-				if (evt && typeof evt.data === "string") {
-					this._handleIncoming(evt.data);
+				if (!evt || this.closed) return;
+				if (typeof evt.data === "string") {
+					this._handleIncomingJson(evt.data);
+				} else if (evt.data instanceof ArrayBuffer && this.onBinaryMessage) {
+					this.onBinaryMessage(evt.data);
 				}
 			};
 		} catch (_) {
@@ -246,16 +263,18 @@ export class RoomSignaling {
 
 	_initMqtt() {
 		let failedCount = 0;
+		const topics = [this.roomTopic, this.binRecvTopic];
 		for (let i = 0; i < MQTT_BROKERS.length; i++) {
 			const url = MQTT_BROKERS[i];
 			const clientId = `bro-${this.selfId}-${i}`;
 			const t = new MqttSocketTransport(
 				url,
-				this.topic,
+				topics,
 				clientId,
-				() => {
+				(readyTransport) => {
 					if (this.closed) return;
 					this.readyCount++;
+					if (!this.primaryRelay) this.primaryRelay = readyTransport;
 					if (this.onStatus) {
 						this.onStatus(`Relay connected (${this.readyCount}/${MQTT_BROKERS.length})`);
 					}
@@ -266,7 +285,17 @@ export class RoomSignaling {
 						this._flushPending();
 					}
 				},
-				(raw) => this._handleIncoming(raw),
+				(topic, bytes) => {
+					if (this.closed) return;
+					if (topic === this.binRecvTopic) {
+						if (this.onBinaryMessage) {
+							const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+							this.onBinaryMessage(copy);
+						}
+					} else if (topic === this.roomTopic) {
+						this._handleIncomingJson(decoder.decode(bytes));
+					}
+				},
 				() => {
 					failedCount++;
 					if (failedCount === MQTT_BROKERS.length && this.readyCount === 0 && !this.closed) {
@@ -274,13 +303,20 @@ export class RoomSignaling {
 							this.onStatus("Public relays unreachable (same-browser tabs still work)");
 						}
 					}
+				},
+				() => {
+					if (this.closed || !this.relayMode) return;
+					const anyReady = this.transports.some((tr) => tr.ready);
+					if (!anyReady && this.onRelayClosed) {
+						this.onRelayClosed();
+					}
 				}
 			);
 			this.transports.push(t);
 		}
 	}
 
-	_handleIncoming(raw) {
+	_handleIncomingJson(raw) {
 		if (this.closed) return;
 		let msg;
 		try {
@@ -307,11 +343,83 @@ export class RoomSignaling {
 	}
 
 	_sendRawMqtt(raw) {
+		if (this.primaryRelay && this.primaryRelay.ready && this.transports.length === 1) {
+			return this.primaryRelay.publishString(this.roomTopic, raw);
+		}
 		let sent = false;
 		for (const t of this.transports) {
-			if (t.publish(raw)) sent = true;
+			if (t.publishString(this.roomTopic, raw)) sent = true;
 		}
 		return sent;
+	}
+
+	getReadyBrokerUrl() {
+		if (this.primaryRelay && this.primaryRelay.ready) {
+			return this.primaryRelay.url;
+		}
+		const active = this.transports.find((t) => t.ready);
+		return active ? active.url : null;
+	}
+
+	keepSingleRelay(preferredUrl = null) {
+		this.relayMode = true;
+		let active = null;
+		if (preferredUrl) {
+			active = this.transports.find((t) => t.ready && t.url === preferredUrl) || null;
+		}
+		if (active) {
+			this.preferredBrokerMatched = true;
+			this.primaryRelay = active;
+			for (const t of this.transports) {
+				if (t !== active) t.close();
+			}
+			this.transports = [active];
+			return;
+		}
+		if (preferredUrl) {
+			this.preferredBrokerMatched = false;
+			const firstReady = this.transports.find((t) => t.ready) || null;
+			if (firstReady) {
+				this.primaryRelay = firstReady;
+			}
+			const keep = [];
+			for (const t of this.transports) {
+				if (t.ready) keep.push(t);
+				else t.close();
+			}
+			this.transports = keep;
+			return;
+		}
+		const fallback = this.transports.find((t) => t.ready);
+		if (!fallback) return;
+		this.preferredBrokerMatched = true;
+		this.primaryRelay = fallback;
+		for (const t of this.transports) {
+			if (t !== fallback) t.close();
+		}
+		this.transports = [fallback];
+	}
+
+	sendBinary(arrayBuffer) {
+		if (this.closed) return false;
+		const bytes = new Uint8Array(arrayBuffer);
+		const target = (this.primaryRelay && this.primaryRelay.ready)
+			? this.primaryRelay
+			: this.transports.find((t) => t.ready);
+		if (!target) {
+			if (this.bc) {
+				try { this.bc.postMessage(arrayBuffer); } catch (_) {}
+			}
+			return false;
+		}
+		if (this.relayMode && this.transports.length > 1 && !this.preferredBrokerMatched) {
+			let sent = false;
+			for (const t of this.transports) {
+				if (t.publishBytes(this.binSendTopic, bytes)) sent = true;
+			}
+			return sent;
+		}
+		return target.publishBytes(this.binSendTopic, bytes);
 	}
 
 	send(type, payload = {}) {
@@ -336,6 +444,7 @@ export class RoomSignaling {
 	close() {
 		this.closed = true;
 		this.pendingOut.length = 0;
+		this.primaryRelay = null;
 		if (this.bc) {
 			try { this.bc.close(); } catch (_) {}
 			this.bc = null;

@@ -224,9 +224,9 @@ const uiBridge = {
 		hudRole.className = role === "host" ? "hud-pill team-right" : "hud-pill team-left";
 		onlineHud.hidden = false;
 	},
-	updateHud(rttMs, fps, transportMode = "p2p") {
+	updateHud(rttMs, fps, transportMode = "p2p", logicHz = 120) {
 		const modeLabel = transportMode === "relay" ? "Relay" : "P2P";
-		hudNet.textContent = `${rttMs || 0} ms · ${modeLabel} · ${fps || 60} FPS`;
+		hudNet.textContent = `${rttMs || 0} ms · ${modeLabel} · ${logicHz || 120}Hz/${fps || 60}FPS`;
 	},
 	setTabPause(paused, localAway, remoteAway) {
 		if (!paused) {

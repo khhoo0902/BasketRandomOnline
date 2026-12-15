@@ -47077,6 +47077,7 @@ void main(void) {
 			if (isDebug) C3Debugger.StartMeasuringTime();
 			if (isDebugging) await this.DebugFireGeneratorEventAndBreak(eventObjects["tick2"]);
 			else dispatcher.dispatchEvent(eventObjects["tick2"]);
+			if (self.__BROnline && self.__BROnline.onPostTick) self.__BROnline.onPostTick(this);
 			if (isDebug) C3Debugger.AddPluginTickTime();
 			eventSheetManager.BlockFlushingInstances(false);
 			if (isDebugging) await eventSheetManager.RunQueuedDebugTriggersAsync()
@@ -49061,6 +49062,7 @@ void main(void) {
 				else group.SetGroupActive(!group.IsGroupActive())
 			},
 			SetTimescale(ts) {
+				if (self.__BROnline && self.__BROnline.shouldBlockTimescaleChange && self.__BROnline.shouldBlockTimescaleChange()) return;
 				this._runtime.SetTimeScale(ts)
 			},
 			SetObjectTimescale(objectClass, ts) {
@@ -51084,7 +51086,7 @@ void main(void) {
 		const LEFTRIGHT_KEY_STRINGS = ["ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"];
 		C3.Plugins.Keyboard.Cnds = {
 			IsKeyDown(which) {
-				if (self.__BROnline && self.__BROnline.isOnlineActive && self.__BROnline.isOnlineActive()) return self.__BROnline.overrideKeyDown(which);
+				if (self.__BROnline && self.__BROnline.overrideKeyDown) return self.__BROnline.overrideKeyDown(which);
 				return this._keysDownByWhich.has(which)
 			},
 			OnKey(which) {
@@ -51101,7 +51103,7 @@ void main(void) {
 			},
 			IsKeyCodeDown(which) {
 				which = Math.floor(which);
-				if (self.__BROnline && self.__BROnline.isOnlineActive && self.__BROnline.isOnlineActive()) return self.__BROnline.overrideKeyDown(which);
+				if (self.__BROnline && self.__BROnline.overrideKeyDown) return self.__BROnline.overrideKeyDown(which);
 				return this._keysDownByWhich.has(which)
 			},
 			OnKeyCode(which) {
@@ -58188,22 +58190,27 @@ void main(void) {
 		const tempArr = [];
 		C3.Plugins.Touch.Cnds = {
 			OnTouchStart() {
+				if (self.__BROnline && !self.__BROnline.isOnlineActive()) return false;
 				return true
 			},
 			OnTouchEnd() {
+				if (self.__BROnline && !self.__BROnline.isOnlineActive()) return false;
 				return true
 			},
 			IsInTouch() {
+				if (self.__BROnline && !self.__BROnline.isOnlineActive()) return false;
 				return this._touches.size > 0
 			},
 			OnTouchObject(objectClass) {
 				if (!objectClass) return false;
+				if (self.__BROnline && !self.__BROnline.isOnlineActive()) return false;
 				if (!this._IsClientPosOnCanvas(this._curTouchX, this._curTouchY)) return false;
 				return this._runtime.GetCollisionEngine().TestAndSelectCanvasPointOverlap(objectClass, this._curTouchX, this._curTouchY, false)
 			},
 			IsTouchingObject(objectClass) {
 				if (!objectClass) return false;
-				if (self.__BROnline && self.__BROnline.isOnlineActive && self.__BROnline.isOnlineActive()) {
+				if (self.__BROnline) {
+					if (!self.__BROnline.isOnlineActive()) return false;
 					const objName = objectClass.GetName();
 					const ov = self.__BROnline.overrideTouchObject(objName);
 					if (ov !== null) return ov
@@ -58852,7 +58859,7 @@ void main(void) {
 				})
 			},
 			GoToURLWindow(url, tag) {
-				if (self.__BROnline && self.__BROnline.isOnlineActive && self.__BROnline.isOnlineActive()) return;
+				if (self.__BROnline) return;
 				this._PostToDOMMaybeSync("navigate", {
 					"type": "new-window",
 					"url": url,

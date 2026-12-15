@@ -39,6 +39,11 @@ window.addEventListener("keydown", function(e) {
 		<div id="lobby-home">
 			<button type="button" id="create-room-btn" class="btn-primary" autofocus>Create Lobby (Get 6-Digit PIN)</button>
 
+			<div class="fair-toggle">
+				<input type="checkbox" id="fair-mode-checkbox" name="fairMode" checked>
+				<label for="fair-mode-checkbox">Fair Ping Sync (equalize host &amp; guest delay)</label>
+			</div>
+
 			<div class="divider" aria-hidden="true"><span>or</span></div>
 
 			<form id="join-form" novalidate>

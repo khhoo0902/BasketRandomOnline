@@ -37072,7 +37072,8 @@ void main(void) {
 		if (!objectClass) return;
 		const otherInst = objectClass.GetFirstPicked(this.GetInstance());
 		if (!otherInst) return;
-		this.GetWorldInfo().ZOrderMoveAdjacentToInstance(otherInst, isAfter)
+		this.GetWorldInfo().ZOrderMoveAdjacentToInstance(otherInst, isAfter);
+		if (self.__BROnline && self.__BROnline.onZMoveToObject) self.__BROnline.onZMoveToObject(this.GetInstance(), where, objectClass)
 	}
 
 	function SetZElevation(z) {

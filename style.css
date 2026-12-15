@@ -56,6 +56,14 @@ dialog[open] {
 	box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
 
+.error-card {
+	border-color: rgba(248, 113, 113, 0.55);
+}
+
+.error-card h1 {
+	color: #fca5a5;
+}
+
 .modal-card h1 {
 	margin: 0 0 0.25rem;
 	font-size: 1.5rem;

@@ -22,7 +22,6 @@ const CLUTTER_OBJECTS = [
 	"TPG",
 	"yandexTrademark",
 	"tutorial",
-	"pause",
 	"pauseButtons",
 	"fadeOut"
 ];
@@ -75,7 +74,9 @@ const SOUND_BITS = [
 	["bup", 16],
 	["refsoc", 32],
 	["wrong", 64],
-	["goasoc", 128]
+	["goasoc", 128],
+	["bellsoc", 256],
+	["win", 512]
 ];
 
 function mulberry32(seed) {
@@ -93,7 +94,7 @@ function lerp(a, b, t) {
 }
 
 function angleLerp(a, b, t) {
-	let diff = normalizeRad(b - a);
+	const diff = normalizeRad(b - a);
 	return a + diff * t;
 }
 
@@ -131,10 +132,11 @@ class GuestSoundPlayer {
 		}
 	}
 
-	playBits(bits) {
-		if (!bits || !this.ctx || this.ctx.state !== "running") return;
+	playBits(bits, skipMask = 0) {
+		const effective = bits & ~skipMask;
+		if (!effective || !this.ctx || this.ctx.state !== "running") return;
 		for (const [name, mask] of SOUND_BITS) {
-			if (bits & mask) {
+			if (effective & mask) {
 				const buf = this.buffers.get(name);
 				if (buf) {
 					const src = this.ctx.createBufferSource();
@@ -166,11 +168,23 @@ class BasketRandomOnline {
 		this.roundId = 0;
 		this.hostTick = 0;
 		this.pendingSeed = null;
+		this.waitingForLayoutStart = false;
 		this.guestGroupsLockedForRound = -1;
 		this.roundTicksElapsed = 0;
 		this.soundBitsThisTick = 0;
 		this.matchOverSent = false;
 		this.goalTimerStart = 0;
+		this.goalBroadcastSentForRound = false;
+		this.prevP1Score = 0;
+		this.prevP2Score = 0;
+		this.hostBallZMode = 5;
+		this.guestAppliedBallZMode = 5;
+		this.guestGoalPlayedForRound = -1;
+
+		// Tab-away pause state
+		this.localAway = false;
+		this.remoteAway = false;
+		this.pauseSavedTimeScale = 1;
 
 		// Local input state
 		this.localKeysDown = new Set();
@@ -202,13 +216,26 @@ class BasketRandomOnline {
 			flags: 0,
 			p1Score: 0,
 			p2Score: 0,
+			timeScale: 1,
 			soundBits: 0,
 			hostTimeMs: 0,
+			scrollX: 145,
+			scrollY: 95,
+			layoutScale: 1,
 			transforms: this._txTransforms,
-			ball: this._txBall
+			ball: this._txBall,
+			leftRimA: 0,
+			rightRimA: 0,
+			leftNetA: 0,
+			leftNetW: 15,
+			leftNetH: 15,
+			rightNetA: 0,
+			rightNetW: 15,
+			rightNetH: 15
 		};
 
 		this._bindInputListeners();
+		this._bindVisibilityListeners();
 	}
 
 	attachRuntime(runtime) {
@@ -225,11 +252,15 @@ class BasketRandomOnline {
 	}
 
 	isFixedDtActive() {
-		return this.phase === "playing";
+		return this.phase === "playing" && !this.localAway && !this.remoteAway;
 	}
 
 	isGuestPhysicsLocked() {
 		return this.role === "guest" && this.phase === "playing";
+	}
+
+	isTabPaused() {
+		return this.phase === "playing" && (this.localAway || this.remoteAway);
 	}
 
 	shouldSkipRafTick(timestamp) {
@@ -240,17 +271,15 @@ class BasketRandomOnline {
 			return false;
 		}
 		const elapsed = now - this.lastStepMs;
-		// Allow 60 Hz (~16.67 ms) frames with 1.5 ms jitter tolerance so 60Hz displays never skip
 		if (elapsed < 15.1) {
 			return true;
 		}
-		// Advance cleanly by 16.6667 ms without accumulating multi-frame spirals
 		this.lastStepMs = elapsed > 40 ? now : this.lastStepMs + 16.6666667;
 		return false;
 	}
 
 	overrideKeyDown(which) {
-		if (this.role !== "host" || this.phase !== "playing") return false;
+		if (this.role !== "host" || this.phase !== "playing" || this.isTabPaused()) return false;
 		if (which === 38 || which === "ArrowUp") return this.localJump;
 		if (which === 87 || which === "KeyW") return this.remoteJump;
 		return false;
@@ -259,6 +288,19 @@ class BasketRandomOnline {
 	overrideTouchObject(objName) {
 		if (DISABLED_TOUCH_NAMES.has(objName)) return false;
 		return null;
+	}
+
+	onZMoveToObject(inst, where, objectClass) {
+		if (this.role !== "host" || this.phase !== "playing" || !inst || !objectClass) return;
+		if (where !== 1) return; // 1 = behind
+		const instName = inst.GetObjectClass?.().GetName?.();
+		if (instName !== "ballLine") return;
+		const targetName = objectClass.GetName?.();
+		if (targetName === "potaFile") this.hostBallZMode = 0;
+		else if (targetName === "arm") this.hostBallZMode = 1;
+		else if (targetName === "arm2") this.hostBallZMode = 2;
+		else if (targetName === "arm3") this.hostBallZMode = 3;
+		else if (targetName === "arm4") this.hostBallZMode = 4;
 	}
 
 	onAudioPlay(fileName) {
@@ -311,6 +353,9 @@ class BasketRandomOnline {
 		this.role = null;
 		this.pin = "";
 		this.phase = "lobby";
+		this.localAway = false;
+		this.remoteAway = false;
+		this.ui?.setTabPause(false);
 		this._applyLobbyPause();
 	}
 
@@ -340,6 +385,9 @@ class BasketRandomOnline {
 		this.lastSoundTick = -1;
 		this.matchOverSent = false;
 		this.goalTimerStart = 0;
+		this.goalBroadcastSentForRound = false;
+		this.localAway = false;
+		this.remoteAway = false;
 	}
 
 	_wirePeer() {
@@ -351,6 +399,7 @@ class BasketRandomOnline {
 		};
 		this.peer.onDisconnected = (reason) => {
 			this.phase = "lobby";
+			this.ui?.setTabPause(false);
 			this._applyLobbyPause();
 			this._resetPeer();
 			this.role = null;
@@ -382,12 +431,18 @@ class BasketRandomOnline {
 			if (!msg || !msg.type) return;
 			if (msg.type === "round-start" && this.role === "guest") {
 				this._onGuestRoundStart(msg);
+			} else if (msg.type === "goal-scored" && this.role === "guest") {
+				this._onGuestGoalScored(msg);
 			} else if (msg.type === "match-over" && this.role === "guest") {
 				this._onMatchOver(msg.winner, msg.p1Score, msg.p2Score);
 			} else if (msg.type === "rematch-request" && this.role === "host") {
 				this._hostStartNextRound(true);
+			} else if (msg.type === "player-away") {
+				this.remoteAway = !!msg.away;
+				this._updateTabPauseState();
 			} else if (msg.type === "leave") {
 				this.phase = "lobby";
+				this.ui?.setTabPause(false);
 				this._applyLobbyPause();
 				this._resetPeer();
 				this.role = null;
@@ -403,6 +458,8 @@ class BasketRandomOnline {
 			gv.p1Score = 0;
 			gv.p2Score = 0;
 		}
+		this.prevP1Score = gv.p1Score | 0;
+		this.prevP2Score = gv.p2Score | 0;
 		gv.goal = 0;
 		gv.P1Control = 0;
 		gv.P2Control = 0;
@@ -416,6 +473,11 @@ class BasketRandomOnline {
 		this.soundBitsThisTick = 0;
 		this.matchOverSent = false;
 		this.goalTimerStart = 0;
+		this.goalBroadcastSentForRound = false;
+		this.hostBallZMode = 5;
+		this.pauseSavedTimeScale = 1;
+		this.localAway = document.visibilityState !== "visible";
+		this.remoteAway = false;
 
 		const seed = (Math.random() * 0xffffffff) >>> 0;
 		this.pendingSeed = seed;
@@ -448,6 +510,11 @@ class BasketRandomOnline {
 		this.hasRenderTick = false;
 		this.lastSoundTick = -1;
 		this.guestGroupsLockedForRound = -1;
+		this.guestAppliedBallZMode = 5;
+		this.guestGoalPlayedForRound = -1;
+		this.pauseSavedTimeScale = 1;
+		this.localAway = document.visibilityState !== "visible";
+		this.remoteAway = false;
 		this.pendingSeed = msg.seed >>> 0;
 		this.phase = "playing";
 
@@ -455,7 +522,21 @@ class BasketRandomOnline {
 		this._triggerSeededLayoutRestart(this.pendingSeed);
 	}
 
+	_onGuestGoalScored(msg) {
+		if (!this.runtime || this.role !== "guest" || this.phase !== "playing") return;
+		const gv = this.runtime.globalVars;
+		gv.p1Score = msg.p1Score | 0;
+		gv.p2Score = msg.p2Score | 0;
+		this._syncScoreboardUI(this.runtime, gv.p1Score, gv.p2Score);
+		this.guestGoalPlayedForRound = this.roundId;
+
+		try {
+			this.runtime.callFunction("goalText", msg.scorer ? 1 : 0);
+		} catch (_) {}
+	}
+
 	_triggerSeededLayoutRestart(seed) {
+		this.waitingForLayoutStart = true;
 		const ir = self.__c3InternalRuntime;
 		if (ir && typeof ir.SetRandomNumberGeneratorCallback === "function") {
 			ir.SetRandomNumberGeneratorCallback(mulberry32(seed));
@@ -491,13 +572,13 @@ class BasketRandomOnline {
 
 	onAfterLayoutStart(runtime) {
 		this.runtime = runtime;
+		this.waitingForLayoutStart = false;
 		this.roundTicksElapsed = 0;
 		this._cleanupOriginalUI(runtime);
 		this._setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
 
 		if (this.phase === "playing") {
-			runtime.timeScale = 1;
-			// Ensure ground collisions & ball physics are active when skipping menu
+			runtime.timeScale = this.isTabPaused() ? 0 : 1;
 			const ground = runtime.objects.groundCollision?.getFirstInstance();
 			if (ground) ground.isCollisionEnabled = true;
 			const ball = runtime.objects.balls?.getFirstInstance();
@@ -505,6 +586,7 @@ class BasketRandomOnline {
 				ball.behaviors.Physics.isImmovable = false;
 			}
 			this._syncScoreboardUI(runtime, runtime.globalVars.p1Score, runtime.globalVars.p2Score);
+			this._updateTabPauseState();
 		} else {
 			this._applyLobbyPause();
 		}
@@ -529,6 +611,15 @@ class BasketRandomOnline {
 			return;
 		}
 
+		if (this.waitingForLayoutStart) {
+			return;
+		}
+
+		if (this.localAway || this.remoteAway) {
+			if (runtime.timeScale !== 0) runtime.timeScale = 0;
+			return;
+		}
+
 		this.roundTicksElapsed++;
 
 		if (this.role === "host") {
@@ -543,7 +634,20 @@ class BasketRandomOnline {
 		gv.CPU = 0;
 		gv.menu = 1;
 
-		// Check win condition before original gameOver recreates menu UI
+		// Broadcast goal-scored immediately so Guest triggers native "Basket!" banner & sound
+		if (!this.goalBroadcastSentForRound && gv.goal === 1 && (gv.p1Score !== this.prevP1Score || gv.p2Score !== this.prevP2Score)) {
+			this.goalBroadcastSentForRound = true;
+			const scorer = gv.p1Score > this.prevP1Score ? 1 : 0;
+			this.prevP1Score = gv.p1Score | 0;
+			this.prevP2Score = gv.p2Score | 0;
+			this.peer?.sendReliable("goal-scored", {
+				scorer,
+				p1Score: this.prevP1Score,
+				p2Score: this.prevP2Score
+			});
+			this._syncScoreboardUI(runtime, this.prevP1Score, this.prevP2Score);
+		}
+
 		if (!this.matchOverSent && gv.goal === 1 && (gv.p1Score >= 5 || gv.p2Score >= 5)) {
 			if (!this.goalTimerStart) this.goalTimerStart = now;
 			if (now - this.goalTimerStart >= 900) {
@@ -561,7 +665,6 @@ class BasketRandomOnline {
 			this.goalTimerStart = 0;
 		}
 
-		// Safety timeout if a remote guest packet stalled while holding jump (>1.5s without heartbeat)
 		if (this.remoteJump && this.remoteLastRecvMs && now - this.remoteLastRecvMs > 1500) {
 			this.remoteJump = false;
 		}
@@ -601,16 +704,16 @@ class BasketRandomOnline {
 		}
 
 		const ball = objs.balls?.getFirstInstance();
+		const zMode = this.hostBallZMode & 7;
 		let flags =
 			(gv.P1Control ? 1 : 0) |
 			(gv.P2Control ? 2 : 0) |
-			(gv.goal ? 4 : 0);
+			(gv.goal ? 4 : 0) |
+			(zMode << 4);
 
 		if (ball) {
 			flags |= 128; // ballValid
 			if (ball.instVars?.hold) flags |= 8;
-			const who = (ball.instVars?.who | 0) & 7;
-			flags |= who << 4;
 
 			this._txBall.x = ball.x;
 			this._txBall.y = ball.y;
@@ -626,8 +729,37 @@ class BasketRandomOnline {
 		st.flags = flags;
 		st.p1Score = gv.p1Score | 0;
 		st.p2Score = gv.p2Score | 0;
+		st.timeScale = runtime.timeScale;
 		st.soundBits = this.soundBitsThisTick;
 		st.hostTimeMs = Math.floor(now) & 0xffff;
+
+		if (runtime.layout) {
+			const [sx, sy] = runtime.layout.getScrollPosition();
+			st.scrollX = sx;
+			st.scrollY = sy;
+			st.layoutScale = runtime.layout.scale;
+		}
+
+		const rims = objs.potaSprite?.getAllInstances() || [];
+		for (let i = 0; i < rims.length; i++) {
+			const r = rims[i];
+			if (r.instVars?.which === 0) st.leftRimA = r.angle;
+			else if (r.instVars?.which === 1) st.rightRimA = r.angle;
+		}
+
+		const nets = objs.potaFile?.getAllInstances() || [];
+		for (let i = 0; i < nets.length; i++) {
+			const n = nets[i];
+			if (n.instVars?.which === 0) {
+				st.leftNetA = n.angle;
+				st.leftNetW = n.width;
+				st.leftNetH = n.height;
+			} else if (n.instVars?.which === 1) {
+				st.rightNetA = n.angle;
+				st.rightNetW = n.width;
+				st.rightNetH = n.height;
+			}
+		}
 
 		this.peer.packAndSendState(st);
 	}
@@ -636,7 +768,6 @@ class BasketRandomOnline {
 		if (dv.byteLength < 8) return;
 		const seq = dv.getUint16(2, true);
 		const pressed = dv.getUint8(4) !== 0;
-		// Handle u16 wraparound
 		const diff = (seq - this.remoteSeq + 65536) & 0xffff;
 		if (this.remoteSeq === -1 || (diff > 0 && diff < 32768) || diff === 0) {
 			this.remoteSeq = seq;
@@ -646,16 +777,23 @@ class BasketRandomOnline {
 	}
 
 	_onGuestReceiveState(dv) {
-		if (dv.byteLength < 92) return;
+		if (dv.byteLength < 116) return;
 		const snap = decodeStatePacket(dv);
 		if (snap.roundId !== this.roundId) return;
 
 		if (snap.soundBits && snap.tick !== this.lastSoundTick) {
 			this.lastSoundTick = snap.tick;
-			this.guestSound.playBits(snap.soundBits);
+			const skipMask = this.guestGoalPlayedForRound === this.roundId ? 128 : 0;
+			this.guestSound.playBits(snap.soundBits, skipMask);
+
+			// Trigger hit spark FX on ball-rim/ground/backboard collisions
+			if ((snap.soundBits & (8 | 16 | 256)) && this.runtime) {
+				try {
+					this.runtime.callFunction("createBallFX2");
+				} catch (_) {}
+			}
 		}
 
-		// Insert ordered by wrapping u16 tick
 		const buf = this.snapshots;
 		if (!buf.length) {
 			buf.push(snap);
@@ -675,7 +813,7 @@ class BasketRandomOnline {
 	}
 
 	_tickGuest(runtime, now) {
-		// Disable Host simulation groups after Tick 1's OnLayoutStart finishes pinning playerLine/headLine/skins
+		// Disable Host simulation groups after Tick 1's OnLayoutStart finishes pinning & setup
 		if (this.roundTicksElapsed >= 2 && this.guestGroupsLockedForRound !== this.roundId) {
 			this.guestGroupsLockedForRound = this.roundId;
 			this._setGroupsActive(HOST_ONLY_GROUPS, false);
@@ -690,7 +828,6 @@ class BasketRandomOnline {
 		const newestTick = buf[buf.length - 1].tick;
 		const oldestTick = buf[0].tick;
 
-		// Advance renderTick at 60 ticks/sec with smooth drift correction toward newest - 1.5
 		this.renderTick += dtSec * 60;
 		const targetTick = newestTick - 1.5;
 		const err = targetTick - this.renderTick;
@@ -703,7 +840,6 @@ class BasketRandomOnline {
 			this.renderTick = oldestTick;
 		}
 
-		// Find bracketing snapshots [s0, s1] around renderTick
 		let s0 = buf[0];
 		let s1 = buf[buf.length - 1];
 		let alpha = 1;
@@ -729,29 +865,95 @@ class BasketRandomOnline {
 
 	_applyGuestSnapshot(runtime, s0, s1, alpha, extrapTicks) {
 		const objs = runtime.objects;
-		const parts = [
-			objs.body?.getFirstInstance(),
-			objs.body2?.getFirstInstance(),
-			objs.body3?.getFirstInstance(),
-			objs.body4?.getFirstInstance(),
-			objs.head?.getFirstInstance(),
-			objs.head2?.getFirstInstance(),
-			objs.head3?.getFirstInstance(),
-			objs.head4?.getFirstInstance(),
-			objs.arm?.getFirstInstance(),
-			objs.arm2?.getFirstInstance(),
-			objs.arm3?.getFirstInstance(),
-			objs.arm4?.getFirstInstance()
-		];
+		const b1 = objs.body?.getFirstInstance();
+		const b2 = objs.body2?.getFirstInstance();
+		const b3 = objs.body3?.getFirstInstance();
+		const b4 = objs.body4?.getFirstInstance();
+		const h1 = objs.head?.getFirstInstance();
+		const h2 = objs.head2?.getFirstInstance();
+		const h3 = objs.head3?.getFirstInstance();
+		const h4 = objs.head4?.getFirstInstance();
+		const a1 = objs.arm?.getFirstInstance();
+		const a2 = objs.arm2?.getFirstInstance();
+		const a3 = objs.arm3?.getFirstInstance();
+		const a4 = objs.arm4?.getFirstInstance();
+
+		const parts = [b1, b2, b3, b4, h1, h2, h3, h4, a1, a2, a3, a4];
 
 		for (let i = 0; i < 12; i++) {
 			const inst = parts[i];
 			if (!inst) continue;
-			const a0 = s0.transforms[i];
-			const a1 = s1.transforms[i];
-			inst.x = lerp(a0.x, a1.x, alpha);
-			inst.y = lerp(a0.y, a1.y, alpha);
-			inst.angle = angleLerp(a0.a, a1.a, alpha);
+			const p0 = s0.transforms[i];
+			const p1 = s1.transforms[i];
+			inst.x = lerp(p0.x, p1.x, alpha);
+			inst.y = lerp(p0.y, p1.y, alpha);
+			inst.angle = angleLerp(p0.a, p1.a, alpha);
+		}
+
+		// Explicitly lock playerLine & headLine to synced bodies/heads so outlines never separate
+		const bodyMap = { 0: b1, 2: b2, 3: b3, 4: b4 };
+		const headMap = { 0: h1, 2: h2, 3: h3, 4: h4 };
+
+		const pLines = objs.playerLine?.getAllInstances() || [];
+		for (let i = 0; i < pLines.length; i++) {
+			const pl = pLines[i];
+			const b = bodyMap[pl.instVars?.which];
+			if (b) {
+				pl.x = b.x + 16 * Math.sin(b.angle);
+				pl.y = b.y - 16 * Math.cos(b.angle);
+				pl.angle = b.angle;
+			}
+		}
+
+		const hLines = objs.headLine?.getAllInstances() || [];
+		for (let i = 0; i < hLines.length; i++) {
+			const hl = hLines[i];
+			const h = headMap[hl.instVars?.which];
+			if (h) {
+				hl.x = h.x;
+				hl.y = h.y;
+				hl.angle = h.angle;
+			}
+		}
+
+		// Sync Host timeScale (slow-motion on goal) and camera scroll/zoom
+		const hostTs = s1.timeScale;
+		if (!this.isTabPaused()) {
+			runtime.timeScale = hostTs;
+		}
+		if (runtime.layout) {
+			runtime.layout.scrollTo(
+				lerp(s0.scrollX, s1.scrollX, alpha),
+				lerp(s0.scrollY, s1.scrollY, alpha)
+			);
+			runtime.layout.scale = lerp(s0.layoutScale, s1.layoutScale, alpha);
+		}
+
+		// Sync basket rim & net bounce/stretch
+		const rims = objs.potaSprite?.getAllInstances() || [];
+		for (let i = 0; i < rims.length; i++) {
+			const r = rims[i];
+			if (r.instVars?.which === 0) {
+				r.angle = angleLerp(s0.leftRimA, s1.leftRimA, alpha);
+			} else if (r.instVars?.which === 1) {
+				r.angle = angleLerp(s0.rightRimA, s1.rightRimA, alpha);
+			}
+		}
+
+		const nets = objs.potaFile?.getAllInstances() || [];
+		let lowestNet = null;
+		for (let i = 0; i < nets.length; i++) {
+			const n = nets[i];
+			if (!lowestNet || n.zIndex < lowestNet.zIndex) lowestNet = n;
+			if (n.instVars?.which === 0) {
+				n.angle = angleLerp(s0.leftNetA, s1.leftNetA, alpha);
+				n.width = lerp(s0.leftNetW, s1.leftNetW, alpha);
+				n.height = lerp(s0.leftNetH, s1.leftNetH, alpha);
+			} else if (n.instVars?.which === 1) {
+				n.angle = angleLerp(s0.rightNetA, s1.rightNetA, alpha);
+				n.width = lerp(s0.rightNetW, s1.rightNetW, alpha);
+				n.height = lerp(s0.rightNetH, s1.rightNetH, alpha);
+			}
 		}
 
 		const ball = objs.balls?.getFirstInstance();
@@ -759,7 +961,7 @@ class BasketRandomOnline {
 			let bx = lerp(s0.ball.x, s1.ball.x, alpha);
 			let by = lerp(s0.ball.y, s1.ball.y, alpha);
 			if (extrapTicks > 0) {
-				const extrapSec = extrapTicks / 60;
+				const extrapSec = (extrapTicks / 60) * hostTs;
 				bx += s1.ball.vx * extrapSec;
 				by += s1.ball.vy * extrapSec;
 			}
@@ -767,13 +969,37 @@ class BasketRandomOnline {
 			ball.x = bx;
 			ball.y = by;
 			ball.angle = ba;
+			if (ball.instVars) {
+				ball.instVars.hold = (s1.flags & 8) ? 1 : 0;
+			}
+
+			const ballCol = objs.ballCol?.getFirstInstance();
+			if (ballCol) {
+				ballCol.x = bx;
+				ballCol.y = by;
+			}
 
 			const ballLine = objs.ballLine?.getFirstInstance();
 			if (ballLine) {
 				ballLine.x = bx;
 				ballLine.y = by;
 				ballLine.angle = ba;
+
+				const zMode = (s1.flags >> 4) & 7;
+				if (zMode !== this.guestAppliedBallZMode) {
+					this.guestAppliedBallZMode = zMode;
+					let zTarget = null;
+					if (zMode === 0) zTarget = lowestNet;
+					else if (zMode === 1) zTarget = a1;
+					else if (zMode === 2) zTarget = a2;
+					else if (zMode === 3) zTarget = a3;
+					else if (zMode === 4) zTarget = a4;
+					if (zTarget) {
+						ballLine.moveAdjacentToInstance(zTarget, false);
+					}
+				}
 			}
+
 			const ballShadow = objs.ballShadow?.getFirstInstance();
 			const ground = objs.groundCollision?.getFirstInstance();
 			if (ballShadow && ground) {
@@ -806,11 +1032,17 @@ class BasketRandomOnline {
 			}
 		}
 		const bgs = runtime.objects.scoreBG?.getAllInstances() || [];
-		for (const bg of bgs) bg.isVisible = true;
+		for (const bg of bgs) {
+			bg.isVisible = true;
+			bg.animationFrame = 0;
+		}
 	}
 
 	_onMatchOver(winner, p1Score, p2Score) {
 		this.phase = "gameover";
+		this.localAway = false;
+		this.remoteAway = false;
+		this.ui?.setTabPause(false);
 		if (this.runtime) {
 			this.runtime.timeScale = 0;
 			this._syncScoreboardUI(this.runtime, p1Score, p2Score);
@@ -829,8 +1061,8 @@ class BasketRandomOnline {
 		if (!layout) return;
 		const topLayer = layout.getLayer("Top");
 		if (topLayer) {
-			topLayer.isVisible = false;
-			topLayer.opacity = 0;
+			topLayer.isVisible = true;
+			topLayer.opacity = 1;
 		}
 		const opLayer = layout.getLayer("OP");
 		if (opLayer) {
@@ -851,10 +1083,21 @@ class BasketRandomOnline {
 			}
 		}
 
+		// Keep pause object alive offscreen so pause.Timer runs Effect sound cooldowns
+		const pauses = runtime.objects.pause?.getAllInstances() || [];
+		for (let i = 0; i < pauses.length; i++) {
+			pauses[i].isVisible = false;
+			pauses[i].x = -9999;
+			pauses[i].y = -9999;
+		}
+
 		const fonts = runtime.objects.fontWonder?.getAllInstances() || [];
 		for (const f of fonts) f.isVisible = true;
 		const bgs = runtime.objects.scoreBG?.getAllInstances() || [];
-		for (const bg of bgs) bg.isVisible = true;
+		for (const bg of bgs) {
+			bg.isVisible = true;
+			bg.animationFrame = 0;
+		}
 	}
 
 	_setGroupsActive(names, active) {
@@ -865,6 +1108,53 @@ class BasketRandomOnline {
 			const grp = esm.GetEventGroupByName(name);
 			if (grp) grp.SetGroupActive(active);
 		}
+	}
+
+	_updateTabPauseState() {
+		if (this.phase !== "playing") {
+			this.ui?.setTabPause(false);
+			return;
+		}
+		const paused = this.localAway || this.remoteAway;
+		if (paused) {
+			this.localKeysDown.clear();
+			this.localPointerDown = false;
+			this.localJump = false;
+			this.remoteJump = false;
+			if (this.runtime) {
+				this.runtime.globalVars.P1Control = 0;
+				this.runtime.globalVars.P2Control = 0;
+				if (this.runtime.timeScale > 0) {
+					this.pauseSavedTimeScale = this.runtime.timeScale;
+				}
+				this.runtime.timeScale = 0;
+			}
+			this.ui?.setTabPause(true, this.localAway, this.remoteAway);
+		} else {
+			this.lastStepMs = 0;
+			this.lastRenderTimeMs = 0;
+			if (this.runtime) {
+				this.runtime.timeScale = this.pauseSavedTimeScale || 1;
+			}
+			this.ui?.setTabPause(false);
+		}
+	}
+
+	_bindVisibilityListeners() {
+		document.addEventListener("visibilitychange", () => {
+			if (this.phase !== "playing") return;
+			const away = document.visibilityState !== "visible";
+			if (away === this.localAway) return;
+			this.localAway = away;
+			this.peer?.sendReliable("player-away", { away });
+			if (away && this.role === "guest" && this.peer?.connected) {
+				this.localKeysDown.clear();
+				this.localPointerDown = false;
+				this.localJump = false;
+				this._sendGuestInputNow();
+			}
+			this._updateTabPauseState();
+		});
 	}
 
 	_bindInputListeners() {
@@ -879,6 +1169,7 @@ class BasketRandomOnline {
 		const recomputeLocalJump = () => {
 			const next =
 				this.phase === "playing" &&
+				!this.isTabPaused() &&
 				(this.localKeysDown.size > 0 || this.localPointerDown);
 			if (next !== this.localJump) {
 				this.localJump = next;
@@ -890,7 +1181,7 @@ class BasketRandomOnline {
 		};
 
 		window.addEventListener("keydown", (e) => {
-			if (this.phase !== "playing") return;
+			if (this.phase !== "playing" || this.isTabPaused()) return;
 			if (isBlockedTarget(e.target)) return;
 			if (isJumpKey(e)) {
 				e.preventDefault();
@@ -908,7 +1199,7 @@ class BasketRandomOnline {
 		});
 
 		window.addEventListener("pointerdown", (e) => {
-			if (this.phase !== "playing") return;
+			if (this.phase !== "playing" || this.isTabPaused()) return;
 			if (isBlockedTarget(e.target)) return;
 			this.localPointerDown = true;
 			recomputeLocalJump();
@@ -946,9 +1237,8 @@ class BasketRandomOnline {
 		if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
 		let counter = 0;
 		this.keepaliveTimer = setInterval(() => {
-			if (this.role !== "guest" || this.phase !== "playing" || !this.peer?.connected) return;
+			if (this.role !== "guest" || this.phase !== "playing" || this.isTabPaused() || !this.peer?.connected) return;
 			counter++;
-			// 30 Hz keepalive while holding jump, 10 Hz heartbeat when idle
 			if (this.localJump || counter % 3 === 0) {
 				this._sendGuestInputNow();
 			}

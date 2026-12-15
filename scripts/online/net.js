@@ -5,7 +5,7 @@ export const MSG_STATE = 2;
 export const MSG_PING = 3;
 export const MSG_PONG = 4;
 
-export const STATE_PACKET_BYTES = 92;
+export const STATE_PACKET_BYTES = 116;
 export const INPUT_PACKET_BYTES = 8;
 
 const ICE_SERVERS = [
@@ -24,6 +24,16 @@ export function normalizeRad(a) {
 function clampI16(v) {
 	const r = Math.round(v);
 	return r > 32767 ? 32767 : r < -32768 ? -32768 : r;
+}
+
+function clampU16(v) {
+	const r = Math.round(v);
+	return r > 65535 ? 65535 : r < 0 ? 0 : r;
+}
+
+function clampU8(v) {
+	const r = Math.round(v);
+	return r > 255 ? 255 : r < 0 ? 0 : r;
 }
 
 export function generatePin() {
@@ -391,10 +401,14 @@ export class OnlinePeer {
 		dv.setUint8(4, state.flags & 0xff);
 		dv.setUint8(5, state.p1Score & 0xff);
 		dv.setUint8(6, state.p2Score & 0xff);
-		dv.setUint8(7, state.soundBits & 0xff);
-		dv.setUint16(8, state.hostTimeMs & 0xffff, true);
+		dv.setUint8(7, clampU8(state.timeScale * 100));
+		dv.setUint16(8, state.soundBits & 0xffff, true);
+		dv.setUint16(10, state.hostTimeMs & 0xffff, true);
+		dv.setInt16(12, clampI16(state.scrollX * 16), true);
+		dv.setInt16(14, clampI16(state.scrollY * 16), true);
+		dv.setUint16(16, clampU16(state.layoutScale * 1000), true);
 
-		let off = 10;
+		let off = 18;
 		for (let i = 0; i < 12; i++) {
 			const t = state.transforms[i];
 			dv.setInt16(off, clampI16(t.x * 16), true);
@@ -407,6 +421,16 @@ export class OnlinePeer {
 		dv.setInt16(off + 4, clampI16(normalizeRad(state.ball.a) * 4000), true);
 		dv.setInt16(off + 6, clampI16(state.ball.vx * 8), true);
 		dv.setInt16(off + 8, clampI16(state.ball.vy * 8), true);
+		off += 10;
+
+		dv.setInt16(off, clampI16(normalizeRad(state.leftRimA) * 4000), true);
+		dv.setInt16(off + 2, clampI16(normalizeRad(state.rightRimA) * 4000), true);
+		dv.setInt16(off + 4, clampI16(normalizeRad(state.leftNetA) * 4000), true);
+		dv.setUint16(off + 6, clampU16(state.leftNetW * 16), true);
+		dv.setUint16(off + 8, clampU16(state.leftNetH * 16), true);
+		dv.setInt16(off + 10, clampI16(normalizeRad(state.rightNetA) * 4000), true);
+		dv.setUint16(off + 12, clampU16(state.rightNetW * 16), true);
+		dv.setUint16(off + 14, clampU16(state.rightNetH * 16), true);
 
 		try {
 			this.fastCh.send(this.stateBuf);
@@ -445,7 +469,7 @@ export class OnlinePeer {
 
 export function decodeStatePacket(dv) {
 	const transforms = new Array(12);
-	let off = 10;
+	let off = 18;
 	for (let i = 0; i < 12; i++) {
 		transforms[i] = {
 			x: dv.getInt16(off, true) / 16,
@@ -454,21 +478,35 @@ export function decodeStatePacket(dv) {
 		};
 		off += 6;
 	}
+	const ball = {
+		x: dv.getInt16(off, true) / 16,
+		y: dv.getInt16(off + 2, true) / 16,
+		a: dv.getInt16(off + 4, true) / 4000,
+		vx: dv.getInt16(off + 6, true) / 8,
+		vy: dv.getInt16(off + 8, true) / 8
+	};
+	off += 10;
 	return {
 		roundId: dv.getUint8(1),
 		tick: dv.getUint16(2, true),
 		flags: dv.getUint8(4),
 		p1Score: dv.getUint8(5),
 		p2Score: dv.getUint8(6),
-		soundBits: dv.getUint8(7),
-		hostTimeMs: dv.getUint16(8, true),
+		timeScale: dv.getUint8(7) / 100,
+		soundBits: dv.getUint16(8, true),
+		hostTimeMs: dv.getUint16(10, true),
+		scrollX: dv.getInt16(12, true) / 16,
+		scrollY: dv.getInt16(14, true) / 16,
+		layoutScale: dv.getUint16(16, true) / 1000,
 		transforms,
-		ball: {
-			x: dv.getInt16(off, true) / 16,
-			y: dv.getInt16(off + 2, true) / 16,
-			a: dv.getInt16(off + 4, true) / 4000,
-			vx: dv.getInt16(off + 6, true) / 8,
-			vy: dv.getInt16(off + 8, true) / 8
-		}
+		ball,
+		leftRimA: dv.getInt16(off, true) / 4000,
+		rightRimA: dv.getInt16(off + 2, true) / 4000,
+		leftNetA: dv.getInt16(off + 4, true) / 4000,
+		leftNetW: dv.getUint16(off + 6, true) / 16,
+		leftNetH: dv.getUint16(off + 8, true) / 16,
+		rightNetA: dv.getInt16(off + 10, true) / 4000,
+		rightNetW: dv.getUint16(off + 12, true) / 16,
+		rightNetH: dv.getUint16(off + 14, true) / 16
 	};
 }

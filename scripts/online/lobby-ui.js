@@ -1,7 +1,10 @@
 import { brOnline } from "./game-sync.js";
 
 const lobbyDialog = document.getElementById("lobby-dialog");
+const pauseDialog = document.getElementById("pause-dialog");
 const gameoverDialog = document.getElementById("gameover-dialog");
+const errorDialog = document.getElementById("error-dialog");
+
 const homeView = document.getElementById("lobby-home");
 const waitingView = document.getElementById("lobby-waiting");
 const waitingHeading = document.getElementById("waiting-heading");
@@ -10,13 +13,17 @@ const pinDisplay = document.getElementById("pin-display");
 const copyPinBtn = document.getElementById("copy-pin-btn");
 const copyLinkBtn = document.getElementById("copy-link-btn");
 const lobbyStatus = document.getElementById("lobby-status");
-const lobbyError = document.getElementById("lobby-error");
 const createRoomBtn = document.getElementById("create-room-btn");
 const cancelWaitBtn = document.getElementById("cancel-wait-btn");
 const joinForm = document.getElementById("join-form");
 const pinInput = document.getElementById("pin-input");
-const pinError = document.getElementById("pin-error");
 const joinRoomBtn = document.getElementById("join-room-btn");
+
+const pauseMessage = document.getElementById("pause-message");
+const pauseLeaveBtn = document.getElementById("pause-leave-btn");
+
+const errorMessage = document.getElementById("error-message");
+const errorOkBtn = document.getElementById("error-ok-btn");
 
 const onlineHud = document.getElementById("online-hud");
 const hudPin = document.getElementById("hud-pin");
@@ -30,7 +37,7 @@ const gameoverStatus = document.getElementById("gameover-status");
 const rematchBtn = document.getElementById("rematch-btn");
 const backLobbyBtn = document.getElementById("back-lobby-btn");
 
-let pinEdited = false;
+let pinFocusAfterError = false;
 
 function formatPin(pin) {
 	const s = String(pin || "").trim();
@@ -40,7 +47,6 @@ function formatPin(pin) {
 function showHomeView() {
 	homeView.hidden = false;
 	waitingView.hidden = true;
-	lobbyError.textContent = "";
 	lobbyStatus.textContent = "";
 	joinRoomBtn.disabled = false;
 }
@@ -48,7 +54,6 @@ function showHomeView() {
 function showWaitingView(mode, pin) {
 	homeView.hidden = true;
 	waitingView.hidden = false;
-	lobbyError.textContent = "";
 	if (mode === "host") {
 		waitingHeading.textContent = "Share this 6-digit PIN";
 		pinDisplayWrap.hidden = false;
@@ -65,33 +70,40 @@ function showWaitingView(mode, pin) {
 
 function openLobbyModal() {
 	onlineHud.hidden = true;
+	if (pauseDialog.open) pauseDialog.close();
 	if (gameoverDialog.open) gameoverDialog.close();
 	if (!lobbyDialog.open) lobbyDialog.showModal();
 }
 
-function closeAllModals() {
+function closeMatchModals() {
 	if (lobbyDialog.open) lobbyDialog.close();
+	if (pauseDialog.open) pauseDialog.close();
 	if (gameoverDialog.open) gameoverDialog.close();
 }
 
-function validatePin(showFeedback) {
+function showErrorPopup(msg, focusPin = false) {
+	pinFocusAfterError = focusPin;
+	errorMessage.textContent = msg;
+	if (!errorDialog.open) {
+		errorDialog.showModal();
+	}
+	errorOkBtn.focus();
+}
+
+function validatePin() {
 	const raw = pinInput.value.trim();
 	const valid = /^\d{6}$/.test(raw);
 	if (!valid) {
 		const msg = raw.length === 0
-			? "Enter a 6-digit lobby PIN."
+			? "Please enter a 6-digit lobby PIN."
 			: "Lobby PIN must be exactly 6 digits (0-9).";
 		pinInput.setCustomValidity(msg);
-		if (showFeedback) {
-			pinInput.setAttribute("aria-invalid", "true");
-			pinError.textContent = msg;
-		}
-		return false;
+		pinInput.setAttribute("aria-invalid", "true");
+		return msg;
 	}
 	pinInput.setCustomValidity("");
 	pinInput.removeAttribute("aria-invalid");
-	pinError.textContent = "";
-	return true;
+	return "";
 }
 
 function copyText(text, btn, originalLabel) {
@@ -103,7 +115,7 @@ function copyText(text, btn, originalLabel) {
 	}
 }
 
-for (const dlg of [lobbyDialog, gameoverDialog]) {
+for (const dlg of [lobbyDialog, pauseDialog, gameoverDialog]) {
 	dlg.addEventListener("cancel", (e) => {
 		e.preventDefault();
 	});
@@ -112,20 +124,21 @@ for (const dlg of [lobbyDialog, gameoverDialog]) {
 	});
 }
 
+errorDialog.addEventListener("close", () => {
+	errorDialog.returnValue = "";
+	if (pinFocusAfterError && lobbyDialog.open && !homeView.hidden) {
+		pinFocusAfterError = false;
+		pinInput.focus();
+	}
+});
+
 pinInput.addEventListener("input", () => {
-	pinEdited = true;
 	const cleaned = pinInput.value.replace(/\D+/g, "").slice(0, 6);
 	if (pinInput.value !== cleaned) {
 		pinInput.value = cleaned;
 	}
 	pinInput.setCustomValidity("");
 	pinInput.removeAttribute("aria-invalid");
-	pinError.textContent = "";
-	lobbyError.textContent = "";
-});
-
-pinInput.addEventListener("blur", () => {
-	if (pinEdited) validatePin(true);
 });
 
 createRoomBtn.addEventListener("click", () => {
@@ -137,9 +150,9 @@ createRoomBtn.addEventListener("click", () => {
 joinForm.addEventListener("submit", (e) => {
 	e.preventDefault();
 	if (e.isComposing) return;
-	pinEdited = true;
-	if (!validatePin(true)) {
-		pinInput.focus();
+	const err = validatePin();
+	if (err) {
+		showErrorPopup(err, true);
 		return;
 	}
 	const pin = pinInput.value.trim();
@@ -171,6 +184,12 @@ leaveMatchBtn.addEventListener("click", () => {
 	openLobbyModal();
 });
 
+pauseLeaveBtn.addEventListener("click", () => {
+	brOnline.leaveLobbyOrMatch();
+	showHomeView();
+	openLobbyModal();
+});
+
 rematchBtn.addEventListener("click", () => {
 	rematchBtn.disabled = true;
 	brOnline.requestRematch();
@@ -187,13 +206,9 @@ const uiBridge = {
 		lobbyStatus.textContent = msg;
 	},
 	showError(msg) {
-		if (waitingView.hidden) {
-			lobbyError.textContent = msg;
-		} else {
-			showHomeView();
-			lobbyError.textContent = msg;
-			pinInput.focus();
-		}
+		showHomeView();
+		openLobbyModal();
+		showErrorPopup(msg, true);
 	},
 	onPaired(role, pin) {
 		lobbyStatus.textContent = role === "host"
@@ -201,7 +216,7 @@ const uiBridge = {
 			: `Connected to ${formatPin(pin)}! Starting match...`;
 	},
 	enterMatch(role, pin) {
-		closeAllModals();
+		closeMatchModals();
 		rematchBtn.disabled = false;
 		gameoverStatus.textContent = "";
 		hudPin.textContent = `PIN ${formatPin(pin)}`;
@@ -212,12 +227,27 @@ const uiBridge = {
 	updateHud(rttMs, fps) {
 		hudNet.textContent = `${rttMs || 0} ms · ${fps || 60} FPS`;
 	},
+	setTabPause(paused, localAway, remoteAway) {
+		if (!paused) {
+			if (pauseDialog.open) pauseDialog.close();
+			return;
+		}
+		if (remoteAway && !localAway) {
+			pauseMessage.textContent = "Opponent left the page. Game paused until they come back.";
+		} else if (localAway && remoteAway) {
+			pauseMessage.textContent = "Both players left the page. Game paused until everyone returns.";
+		} else {
+			pauseMessage.textContent = "Game paused while tab is inactive.";
+		}
+		if (!pauseDialog.open) pauseDialog.showModal();
+	},
 	showGameOver(winner, p1Score, p2Score, role) {
 		onlineHud.hidden = true;
+		if (pauseDialog.open) pauseDialog.close();
 		const youWon =
 			(role === "host" && winner === 1) ||
 			(role === "guest" && winner === 2);
-		gameoverTitle.textContent = youWon ? "You Win!" : "Opponent Wins";
+		gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
 		gameoverScore.textContent = `Left ${p2Score} — ${p1Score} Right`;
 		gameoverStatus.textContent = "";
 		rematchBtn.disabled = false;
@@ -228,19 +258,17 @@ const uiBridge = {
 	},
 	onDisconnected(reason) {
 		showHomeView();
-		lobbyError.textContent = reason || "Connection lost.";
 		openLobbyModal();
+		showErrorPopup(reason || "Connection lost.", false);
 	}
 };
 
 brOnline.registerUI(uiBridge);
 
-// Pre-fill PIN from ?pin=XXXXXX invite links
 const params = new URLSearchParams(window.location.search);
 const urlPin = (params.get("pin") || "").replace(/\D+/g, "").slice(0, 6);
 if (urlPin.length === 6) {
 	pinInput.value = urlPin;
-	pinEdited = true;
 }
 
 showHomeView();

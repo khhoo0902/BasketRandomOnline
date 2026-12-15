@@ -27,7 +27,6 @@ window.addEventListener("keydown", function(e) {
 <div id="online-hud" hidden>
 	<span id="hud-pin" class="hud-pill">PIN 000 000</span>
 	<span id="hud-role" class="hud-pill team-right">You: Right Team</span>
-	<span class="hud-pill hud-hint">Jump: Space / W / Up / Tap</span>
 	<span id="hud-net" class="hud-pill">0 ms · 60 FPS</span>
 	<button type="button" id="leave-match-btn" class="hud-leave hud-interactive">Leave</button>
 </div>
@@ -60,10 +59,9 @@ window.addEventListener("keydown", function(e) {
 						spellcheck="false"
 						enterkeyhint="done"
 						placeholder="e.g. 482917"
-						aria-describedby="pin-help pin-error"
+						aria-describedby="pin-help"
 					>
 					<span id="pin-help" class="field-help">Enter the 6-digit code shared by the host.</span>
-					<span id="pin-error" class="field-error" role="status" aria-live="polite"></span>
 				</div>
 				<button type="submit" id="join-room-btn" class="btn-secondary">Join Lobby</button>
 			</form>
@@ -81,8 +79,14 @@ window.addEventListener("keydown", function(e) {
 			<p id="lobby-status" class="status-text" role="status" aria-live="polite"></p>
 			<button type="button" id="cancel-wait-btn" class="btn-ghost">Cancel</button>
 		</div>
+	</div>
+</dialog>
 
-		<p id="lobby-error" class="global-error" role="status" aria-live="polite"></p>
+<dialog id="pause-dialog" closedby="none" aria-labelledby="pause-title">
+	<div class="modal-card">
+		<h1 id="pause-title">Game Paused</h1>
+		<p id="pause-message" class="status-text" role="status" aria-live="polite">Opponent left the tab. Waiting for them to return...</p>
+		<button type="button" id="pause-leave-btn" class="btn-ghost">Leave Match</button>
 	</div>
 </dialog>
 
@@ -95,6 +99,16 @@ window.addEventListener("keydown", function(e) {
 			<button type="button" id="rematch-btn" class="btn-primary" autofocus>Rematch</button>
 			<button type="button" id="back-lobby-btn" class="btn-secondary">Back to Lobby</button>
 		</div>
+	</div>
+</dialog>
+
+<dialog id="error-dialog" aria-labelledby="error-title">
+	<div class="modal-card error-card">
+		<h1 id="error-title">Notice</h1>
+		<p id="error-message" class="status-text" role="alert"></p>
+		<form method="dialog">
+			<button type="submit" id="error-ok-btn" class="btn-primary" autofocus>OK</button>
+		</form>
 	</div>
 </dialog>
 

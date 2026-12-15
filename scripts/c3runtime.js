@@ -47018,7 +47018,10 @@ void main(void) {
 				this._tickCount++;
 				this._tickCountNoSave++;
 			}
-			if (planShouldRender) this.Render();
+			if (planShouldRender) {
+				this.Render();
+				if (self.__BROnline && self.__BROnline.onAfterRender) self.__BROnline.onAfterRender(this);
+			}
 			if (this.IsExportToVideo()) {
 				await this._ExportToVideoAddFrame();
 				if (this.GetGameTime() >= this.GetExportVideoDuration()) {
@@ -60401,6 +60404,76 @@ void main(void) {
 				this._lastKnownY = wi.GetY();
 				this._lastKnownAngle = wi.GetAngle();
 			}
+			_ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx) {
+				if (!this._isEnabled || !this._body || this._isImmovable || this._isKinematic) return;
+				const wi = this._inst.GetWorldInfo();
+				const body = this._body;
+				const worldScale = this._worldScale;
+
+				const curX = wi.GetX();
+				const curY = wi.GetY();
+				const curA = wi.GetAngle();
+				const vel = body["GetLinearVelocity"]();
+				const curVx = vel["get_x"]() / worldScale;
+				const curVy = vel["get_y"]() / worldScale;
+				const curAv = body["GetAngularVelocity"]();
+
+				const dx = targetX - curX;
+				const dy = targetY - curY;
+				const dist = Math.hypot(dx, dy);
+				let da = (targetAngle - curA) % (Math.PI * 2);
+				if (da > Math.PI) da -= Math.PI * 2;
+				else if (da < -Math.PI) da += Math.PI * 2;
+				const dvx = targetVx - curVx;
+				const dvy = targetVy - curVy;
+				const dav = targetAv - curAv;
+
+				if (dist < 0.35 && Math.abs(da) < 0.01 && Math.hypot(dvx, dvy) < 4) return;
+
+				let newX;
+				let newY;
+				let newA;
+				let newVx;
+				let newVy;
+				let newAv;
+
+				if (dist > snapDistPx) {
+					newX = targetX;
+					newY = targetY;
+					newA = targetAngle;
+					newVx = targetVx;
+					newVy = targetVy;
+					newAv = targetAv;
+				} else {
+					const pBlend = Math.min(0.45, posBlend * (1 + dist / 8));
+					newX = curX + dx * pBlend;
+					newY = curY + dy * pBlend;
+					newA = curA + da * pBlend;
+					newVx = curVx + dvx * velBlend;
+					newVy = curVy + dvy * velBlend;
+					newAv = curAv + dav * velBlend;
+				}
+
+				wi.SetXY(newX, newY);
+				wi.SetAngle(newA);
+				wi.SetBboxChanged();
+
+				let bx = newX * worldScale;
+				let by = newY * worldScale;
+				if (this._actualCollisionMask === 2) {
+					const bquad = this._GetBoundingQuadExcludingMesh();
+					bx = bquad.midX() * worldScale;
+					by = bquad.midY() * worldScale;
+				}
+				body["SetTransform"](GetTempVec2A(bx, by), newA);
+				body["SetLinearVelocity"](GetTempVec2A(newVx * worldScale, newVy * worldScale));
+				body["SetAngularVelocity"](newAv);
+				body["SetAwake"](true);
+
+				this._lastKnownX = wi.GetX();
+				this._lastKnownY = wi.GetY();
+				this._lastKnownAngle = wi.GetAngle();
+			}
 			_IsImmovable() {
 				return this._isImmovable
 			}
@@ -60627,6 +60700,9 @@ void main(void) {
 			}
 			clampToAnchor(anchorX, anchorY, bodyAngle, bodyVx, bodyVy, maxDistPx) {
 				map.get(this)._ClampToAnchor(anchorX, anchorY, bodyAngle, bodyVx, bodyVy, maxDistPx)
+			}
+			reconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx) {
+				map.get(this)._ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx);
 			}
 			setCollisionsWithInstance(iOtherInst, enabled) {
 				const otherInst = UnwrapIWorldInstance(this, iOtherInst);

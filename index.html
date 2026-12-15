@@ -31,19 +31,49 @@ window.addEventListener("keydown", function(e) {
 	<button type="button" id="leave-match-btn" class="hud-leave hud-interactive">Leave</button>
 </div>
 
+<div id="player-name-layer" aria-hidden="true" hidden>
+	<span id="tag-p1" class="char-name-tag team-right"></span>
+	<span id="tag-p2" class="char-name-tag team-right"></span>
+	<span id="tag-p3" class="char-name-tag team-left"></span>
+	<span id="tag-p4" class="char-name-tag team-left"></span>
+</div>
+
 <dialog id="lobby-dialog" closedby="none" aria-labelledby="lobby-title">
 	<div class="modal-card">
 		<h1 id="lobby-title">Basket Random Online</h1>
 		<p class="modal-subtitle">Low-latency 60 FPS P2P match</p>
 
 		<div id="lobby-home">
-			<button type="button" id="create-room-btn" class="btn-primary" autofocus>Create Lobby (Get 6-Digit PIN)</button>
+			<div class="field">
+				<label for="player-name-input">Your Name <span aria-hidden="true">*</span></label>
+				<span id="name-help" class="field-help">1–16 characters, shown in room and above your players.</span>
+				<input
+					type="text"
+					id="player-name-input"
+					name="playerName"
+					minlength="1"
+					maxlength="16"
+					required
+					autocomplete="nickname"
+					autocorrect="off"
+					spellcheck="false"
+					enterkeyhint="done"
+					placeholder="e.g. Alex"
+					aria-describedby="name-help"
+					aria-invalid="false"
+					data-error="name-error"
+				>
+				<div id="name-error" class="error-msg">Error: Please enter your name (1–16 characters).</div>
+			</div>
+
+			<button type="button" id="create-room-btn" class="btn-primary">Create Lobby (Get 6-Digit PIN)</button>
 
 			<div class="divider" aria-hidden="true"><span>or</span></div>
 
 			<form id="join-form" novalidate>
 				<div class="field">
-					<label for="pin-input">Join with 6-digit PIN</label>
+					<label for="pin-input">Join with 6-digit PIN <span aria-hidden="true">*</span></label>
+					<span id="pin-help" class="field-help">Enter the 6-digit code shared by the host.</span>
 					<input
 						type="text"
 						id="pin-input"
@@ -60,8 +90,10 @@ window.addEventListener("keydown", function(e) {
 						enterkeyhint="done"
 						placeholder="e.g. 482917"
 						aria-describedby="pin-help"
+						aria-invalid="false"
+						data-error="pin-error"
 					>
-					<span id="pin-help" class="field-help">Enter the 6-digit code shared by the host.</span>
+					<div id="pin-error" class="error-msg">Error: Enter a 6-digit numeric PIN (0–9).</div>
 				</div>
 				<button type="submit" id="join-room-btn" class="btn-secondary">Join Lobby</button>
 			</form>
@@ -79,6 +111,32 @@ window.addEventListener("keydown", function(e) {
 			<p id="lobby-status" class="status-text" role="status" aria-live="polite"></p>
 			<button type="button" id="cancel-wait-btn" class="btn-ghost">Cancel</button>
 		</div>
+
+		<div id="lobby-room" hidden>
+			<h2 class="waiting-title">Game Room</h2>
+			<div class="room-meta">
+				<span id="room-pin-badge" class="hud-pill">PIN 000 000</span>
+				<span id="room-net-badge" class="hud-pill">P2P · 0 ms</span>
+			</div>
+			<div class="room-teams">
+				<div class="team-card team-left">
+					<span class="team-label">Left Team</span>
+					<strong id="room-left-name" class="team-player-name">Opponent</strong>
+					<span id="room-left-status" class="room-badge">Waiting</span>
+				</div>
+				<div class="team-card team-right">
+					<span class="team-label">Right Team</span>
+					<strong id="room-right-name" class="team-player-name">Host</strong>
+					<span id="room-right-status" class="room-badge is-host">Host</span>
+				</div>
+			</div>
+			<p id="room-status" class="status-text" role="status" aria-live="polite"></p>
+			<div class="room-actions">
+				<button type="button" id="start-match-btn" class="btn-primary" hidden>Start Match</button>
+				<button type="button" id="ready-toggle-btn" class="btn-primary" hidden>Ready</button>
+				<button type="button" id="room-leave-btn" class="btn-ghost">Leave Room</button>
+			</div>
+		</div>
 	</div>
 </dialog>
 
@@ -95,9 +153,12 @@ window.addEventListener("keydown", function(e) {
 		<h1 id="gameover-title">Match Over</h1>
 		<p id="gameover-score" class="score-summary">Left 0 — 0 Right</p>
 		<p id="gameover-status" class="status-text" role="status" aria-live="polite"></p>
-		<div class="btn-row">
+		<div class="gameover-actions">
 			<button type="button" id="rematch-btn" class="btn-primary" autofocus>Rematch</button>
-			<button type="button" id="back-lobby-btn" class="btn-secondary">Back to Lobby</button>
+			<div class="btn-row">
+				<button type="button" id="back-room-btn" class="btn-secondary">Back to Room</button>
+				<button type="button" id="back-lobby-btn" class="btn-ghost">Leave</button>
+			</div>
 		</div>
 	</div>
 </dialog>

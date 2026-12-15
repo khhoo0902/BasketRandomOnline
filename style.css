@@ -123,7 +123,7 @@ dialog[open] {
 	display: flex;
 	flex-direction: column;
 	gap: 0.35rem;
-	margin-bottom: 0.85rem;
+	margin-bottom: 0.9rem;
 }
 
 .field label {
@@ -142,6 +142,9 @@ input {
 	border: 2px solid #475569;
 	background: #0b1220;
 	color: #f8fafc;
+}
+
+#pin-input {
 	letter-spacing: 0.15em;
 	font-variant-numeric: tabular-nums;
 }
@@ -151,8 +154,20 @@ input::placeholder {
 	color: #64748b;
 }
 
-input:user-invalid {
+:is(input:user-invalid, input.user-invalid-fallback) {
 	border-color: #f87171;
+	background: rgba(127, 29, 29, 0.22);
+}
+
+.error-msg {
+	display: none;
+	font-size: 0.84rem;
+	color: #fca5a5;
+	margin-top: 0.1rem;
+}
+
+:is(input:user-invalid, input.user-invalid-fallback) + .error-msg {
+	display: block;
 }
 
 input:focus-visible,
@@ -164,6 +179,18 @@ button:focus-visible {
 .field-help {
 	font-size: 0.82rem;
 	color: #94a3b8;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+	position: absolute !important;
+	clip-path: inset(50%) !important;
+	overflow: hidden !important;
+	width: 1px !important;
+	height: 1px !important;
+	margin: -1px !important;
+	padding: 0 !important;
+	border: 0 !important;
+	white-space: nowrap !important;
 }
 
 .field-error,
@@ -252,6 +279,141 @@ button:disabled {
 	display: flex;
 	gap: 0.65rem;
 	margin-top: 0.5rem;
+}
+
+.room-meta {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.45rem;
+	margin-bottom: 0.9rem;
+}
+
+.room-teams {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.65rem;
+	margin-bottom: 0.5rem;
+}
+
+.team-card {
+	background: #0b1220;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 12px;
+	padding: 0.75rem 0.7rem;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.35rem;
+	text-align: center;
+	min-width: 0;
+}
+
+.team-card.team-left {
+	border-color: rgba(239, 68, 68, 0.45);
+}
+
+.team-card.team-right {
+	border-color: rgba(59, 130, 246, 0.45);
+}
+
+.team-label {
+	font-size: 0.75rem;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: #94a3b8;
+}
+
+.team-player-name {
+	font-size: 1rem;
+	font-weight: 700;
+	color: #f8fafc;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.room-badge {
+	font-size: 0.76rem;
+	font-weight: 600;
+	padding: 0.18rem 0.55rem;
+	border-radius: 999px;
+	background: rgba(148, 163, 184, 0.16);
+	color: #cbd5e1;
+	border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.room-badge.is-ready {
+	background: rgba(34, 197, 94, 0.2);
+	color: #86efac;
+	border-color: rgba(34, 197, 94, 0.5);
+}
+
+.room-badge.is-host {
+	background: rgba(59, 130, 246, 0.2);
+	color: #93c5fd;
+	border-color: rgba(59, 130, 246, 0.5);
+}
+
+.room-actions,
+.gameover-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	margin-top: 0.5rem;
+}
+
+.btn-ready-active {
+	background: #16a34a;
+	color: #ffffff;
+}
+
+.btn-ready-active:hover:not(:disabled) {
+	background: #15803d;
+}
+
+#player-name-layer {
+	position: fixed;
+	inset: 0;
+	z-index: 40;
+	pointer-events: none;
+	overflow: hidden;
+}
+
+#player-name-layer[hidden] {
+	display: none;
+}
+
+.char-name-tag {
+	position: fixed;
+	top: 0;
+	left: 0;
+	padding: 2px 7px;
+	border-radius: 999px;
+	font-size: 0.72rem;
+	font-weight: 700;
+	line-height: 1.2;
+	max-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	background: rgba(15, 23, 42, 0.82);
+	color: #f8fafc;
+	border: 1px solid rgba(255, 255, 255, 0.2);
+	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+	will-change: transform;
+}
+
+.char-name-tag.team-right {
+	border-color: rgba(59, 130, 246, 0.75);
+	color: #bfdbfe;
+}
+
+.char-name-tag.team-left {
+	border-color: rgba(239, 68, 68, 0.75);
+	color: #fecaca;
 }
 
 #online-hud {

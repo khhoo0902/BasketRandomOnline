@@ -150,6 +150,7 @@ function createDummyCanvasManager() {
 		EndLoadingScreen() {},
 		HideCordovaSplashScreen() {},
 		SetFullscreenMode() {},
+		SetDocumentFullscreenMode() {},
 		SetFullscreenScalingQuality() {},
 		SetMipmapsEnabled() {},
 		_SetGPUPowerPreference() {},
@@ -415,6 +416,20 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 		}
 	}
 
+	function apply60HzPhysicsVars(gv) {
+		gv.ScnRefreshRate = 60;
+		gv.divideSmooth_Hz = 0.9;
+		gv.angularOffset_Hz = 40;
+		gv.angularForce_Hz = 50;
+		gv.jumpPower_Hz = 110;
+		gv.jumpAddForce_Hz = 2500;
+		gv.ballSpeed_Hz = 61;
+		gv.ballSpeedDefaultVal_Hz = 61;
+		gv.snowFrictionValue_Hz = 0.001;
+		gv.armAngleSpeed_Hz = 10;
+		gv.ballMaxHeight_Hz = 180;
+	}
+
 	sandbox.__BROnline = {
 		isOnlineActive: () => !destroyed,
 		isFixedDtActive: () => !destroyed,
@@ -518,7 +533,7 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 		publicRuntime = runtime;
 		internalRuntime = sandbox.__c3InternalRuntime;
 		const gv = runtime.globalVars;
-		gv.ScnRefreshRate = 60;
+		apply60HzPhysicsVars(gv);
 		gv.menu = 1;
 		gv.CPU = 0;
 		gv.pause = 0;
@@ -526,10 +541,13 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 		const gameLayout = runtime.getLayout("game");
 		if (gameLayout) {
 			gameLayout.addEventListener("beforelayoutstart", () => {
-				gv.ScnRefreshRate = 60;
+				apply60HzPhysicsVars(gv);
 				gv.menu = 1;
 				gv.CPU = 0;
 				gv.pause = 0;
+				internalRuntime?.SetMinimumFramerate?.(60);
+				const ground = runtime.objects.groundCollision?.getFirstInstance();
+				if (ground) ground.isCollisionEnabled = false;
 				applySeedRng();
 				setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
 			});
@@ -540,12 +558,6 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 				runtime.timeScale = 1;
 				cleanupOriginalUI(runtime);
 				setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
-				const ground = runtime.objects.groundCollision?.getFirstInstance();
-				if (ground) ground.isCollisionEnabled = true;
-				const ball = runtime.objects.balls?.getFirstInstance();
-				if (ball?.behaviors?.Physics) {
-					ball.behaviors.Physics.isImmovable = false;
-				}
 			});
 		}
 	};
@@ -610,7 +622,7 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 			gv.menu = 1;
 			gv.CPU = 0;
 			gv.pause = 0;
-			gv.ScnRefreshRate = 60;
+			apply60HzPhysicsVars(gv);
 			soundBitsThisTick = 0;
 			ballZMode = 5;
 			roundTicksElapsed = 0;

@@ -4,7 +4,17 @@
 <meta charset="UTF-8">
 <title>Basket Random Online</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="color-scheme" content="light dark">
+<script>
+try {
+	var _cs = localStorage.getItem("color-scheme");
+	if (_cs === "light" || _cs === "dark") {
+		document.querySelector('meta[name="color-scheme"]').content = _cs;
+	}
+} catch (_) {}
+</script>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -41,6 +51,10 @@ window.addEventListener("keydown", function(e) {
 				<h1 class="gate-title">Basket Random</h1>
 				<p class="gate-subtitle">Online Multiplayer</p>
 			</div>
+			<button type="button" id="gate-theme-btn" class="btn-outline icon-only-btn theme-toggle-btn" title="Toggle theme">
+				<span class="theme-opt-dark"><span class="theme-icon-slot" data-icon="dark_mode"></span><span class="visually-hidden">Switch to dark theme</span></span>
+				<span class="theme-opt-light"><span class="theme-icon-slot" data-icon="light_mode"></span><span class="visually-hidden">Switch to light theme</span></span>
+			</button>
 		</div>
 
 		<div id="gate-loading" class="gate-loading">
@@ -118,6 +132,10 @@ window.addEventListener("keydown", function(e) {
 		</div>
 
 		<div class="header-actions">
+			<button type="button" id="lobby-theme-btn" class="btn-outline icon-only-btn theme-toggle-btn" title="Toggle theme">
+				<span class="theme-opt-dark"><span class="theme-icon-slot" data-icon="dark_mode"></span><span class="visually-hidden">Switch to dark theme</span></span>
+				<span class="theme-opt-light"><span class="theme-icon-slot" data-icon="light_mode"></span><span class="visually-hidden">Switch to light theme</span></span>
+			</button>
 			<div class="popover-wrap">
 				<button type="button" id="lobby-vol-btn" class="btn-outline icon-only-btn" aria-label="Volume" aria-expanded="false"></button>
 				<div id="lobby-vol-popover" class="volume-popover card" hidden>
@@ -174,19 +192,6 @@ window.addEventListener("keydown", function(e) {
 				</form>
 			</div>
 
-			<div id="guest-profile-card" class="card section-card" hidden>
-				<h2>Guest Profile</h2>
-				<form id="guest-rename-form" class="inline-form" novalidate>
-					<label for="player-name-input" class="visually-hidden">Nickname</label>
-					<input type="text" id="player-name-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Nickname">
-					<button type="submit" class="btn-secondary">Save</button>
-				</form>
-				<button type="button" id="guest-signin-cta" class="btn-outline btn-full">Sign In for Friends &amp; History</button>
-			</div>
-		</section>
-
-		<!-- PAGE 2: ROOMS -->
-		<section id="page-rooms" class="page-stack" hidden aria-label="Open Rooms">
 			<div class="card list-card">
 				<div class="card-head">
 					<h2>Open Rooms</h2>
@@ -195,6 +200,16 @@ window.addEventListener("keydown", function(e) {
 				<div id="rooms-list" class="item-list">
 					<div class="empty-state">No open rooms right now</div>
 				</div>
+			</div>
+
+			<div id="guest-profile-card" class="card section-card" hidden>
+				<h2>Guest Profile</h2>
+				<form id="guest-rename-form" class="inline-form" novalidate>
+					<label for="player-name-input" class="visually-hidden">Nickname</label>
+					<input type="text" id="player-name-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Nickname">
+					<button type="submit" class="btn-secondary">Save</button>
+				</form>
+				<button type="button" id="guest-signin-cta" class="btn-outline btn-full">Sign In for Friends &amp; History</button>
 			</div>
 		</section>
 
@@ -375,10 +390,6 @@ window.addEventListener("keydown", function(e) {
 			<span class="nav-icon" aria-hidden="true"></span>
 			<span class="nav-label">Play</span>
 		</button>
-		<button type="button" class="nav-item" data-page="rooms" id="nav-rooms">
-			<span class="nav-icon" aria-hidden="true"></span>
-			<span class="nav-label">Rooms</span>
-		</button>
 		<button type="button" class="nav-item" data-page="friends" id="nav-friends">
 			<span class="nav-icon" aria-hidden="true"></span>
 			<span class="nav-label">Friends</span>
@@ -454,6 +465,14 @@ window.addEventListener("keydown", function(e) {
 			<input type="text" id="profile-nickname-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Update nickname">
 			<button type="submit" class="btn-secondary">Save</button>
 		</form>
+		<div class="setting-row">
+			<span class="setting-label">Theme</span>
+			<div class="theme-segment" role="group" aria-label="Color Theme">
+				<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="system" aria-pressed="true">System</button>
+				<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="light" aria-pressed="false">Light</button>
+				<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="dark" aria-pressed="false">Dark</button>
+			</div>
+		</div>
 		<button type="button" id="logout-btn" class="btn-danger-outline btn-full">Sign Out</button>
 	</div>
 </dialog>

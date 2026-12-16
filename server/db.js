@@ -341,8 +341,8 @@ class JsonStore {
 				};
 			})
 			.sort((a, b) => {
-				if (b.wins !== a.wins) return b.wins - a.wins;
 				if (Math.abs(b._winRate - a._winRate) > 1e-6) return b._winRate - a._winRate;
+				if (b.wins !== a.wins) return b.wins - a.wins;
 				if (a.losses !== b.losses) return a.losses - b.losses;
 				return a.createdAt - b.createdAt;
 			});

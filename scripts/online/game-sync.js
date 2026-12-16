@@ -1119,8 +1119,6 @@ class BasketRandomOnline {
 
 		if (this.phase === "playing") {
 			runtime.timeScale = this.isTabPaused() ? 0 : 1;
-			const ground = runtime.objects.groundCollision?.getFirstInstance();
-			if (ground) ground.isCollisionEnabled = true;
 			this._syncScoreboardUI(runtime, runtime.globalVars.p1Score, runtime.globalVars.p2Score);
 			this._updateTabPauseState();
 		} else {
@@ -1596,27 +1594,32 @@ class BasketRandomOnline {
 		const isJumpKey = (e) =>
 			e.code === "Space" || e.code === "KeyW" || e.code === "ArrowUp";
 
-		const isBlockedTarget = (target) => {
+		const isUiGateOpen = () => {
 			const gate = document.getElementById("auth-gate");
 			if (gate && !gate.hidden) return true;
 			const shell = document.getElementById("app-shell");
 			if (shell && !shell.hidden) return true;
 			if (document.querySelector("dialog[open]")) return true;
+			return false;
+		};
+
+		const isBlockedPointerTarget = (target) => {
+			if (isUiGateOpen()) return true;
 			if (!target || !target.closest) return false;
-			return Boolean(target.closest("dialog, button, input, select, label, a, .hud-interactive"));
+			return Boolean(target.closest("dialog, button, input, select, label, a, .hud-interactive, .volume-popover"));
+		};
+
+		const isBlockedKeyTarget = (target) => {
+			if (isUiGateOpen()) return true;
+			if (!target || !target.closest) return false;
+			return Boolean(target.closest('dialog, input:not([type="range"]), textarea, select'));
 		};
 
 		const recomputeLocalJump = () => {
-			const gate = document.getElementById("auth-gate");
-			const gateOpen = gate && !gate.hidden;
-			const shell = document.getElementById("app-shell");
-			const shellOpen = shell && !shell.hidden;
 			const next =
 				this.phase === "playing" &&
 				!this.isTabPaused() &&
-				!gateOpen &&
-				!shellOpen &&
-				!document.querySelector("dialog[open]") &&
+				!isUiGateOpen() &&
 				(this.localKeysDown.size > 0 || this.localPointerDown);
 			if (next !== this.localJump) {
 				this.localJump = next;
@@ -1629,7 +1632,7 @@ class BasketRandomOnline {
 
 		window.addEventListener("keydown", (e) => {
 			if (this.phase !== "playing" || this.isTabPaused()) return;
-			if (isBlockedTarget(e.target)) return;
+			if (isBlockedKeyTarget(e.target)) return;
 
 			if (e.code >= "Digit1" && e.code <= "Digit6") {
 				const idx = Number(e.code.slice(5)) - 1;
@@ -1640,6 +1643,10 @@ class BasketRandomOnline {
 			}
 
 			if (isJumpKey(e)) {
+				const activeEl = document.activeElement;
+				if (activeEl && activeEl.closest && activeEl.closest("#online-hud, #emote-bar")) {
+					activeEl.blur();
+				}
 				e.preventDefault();
 				if (this.wantAutoFullscreen && !document.fullscreenElement) {
 					this.tryEnterFullscreen();
@@ -1659,7 +1666,7 @@ class BasketRandomOnline {
 
 		window.addEventListener("pointerdown", (e) => {
 			if (this.phase !== "playing" || this.isTabPaused()) return;
-			if (isBlockedTarget(e.target)) return;
+			if (isBlockedPointerTarget(e.target)) return;
 			if (this.wantAutoFullscreen && !document.fullscreenElement) {
 				this.tryEnterFullscreen();
 			}

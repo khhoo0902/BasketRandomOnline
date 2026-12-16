@@ -16,7 +16,9 @@ const MATERIAL_ICONS = {
 	visibility: "M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z",
 	visibility_off: "M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z",
 	close: "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
-	delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"
+	delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
+	dark_mode: "M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z",
+	light_mode: "M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"
 };
 
 const TWEMOJI_HEX = {
@@ -149,19 +151,22 @@ const appShell = document.getElementById("app-shell");
 const bottomNav = document.getElementById("bottom-nav");
 const navButtons = {
 	play: document.getElementById("nav-play"),
-	rooms: document.getElementById("nav-rooms"),
 	friends: document.getElementById("nav-friends"),
 	rankings: document.getElementById("nav-rankings"),
 	history: document.getElementById("nav-history")
 };
 const pages = {
 	play: document.getElementById("page-play"),
-	rooms: document.getElementById("page-rooms"),
 	friends: document.getElementById("page-friends"),
 	rankings: document.getElementById("page-rankings"),
 	history: document.getElementById("page-history")
 };
 
+const gateThemeBtn = document.getElementById("gate-theme-btn");
+const lobbyThemeBtn = document.getElementById("lobby-theme-btn");
+const themeChoiceBtns = Array.from(document.querySelectorAll(".theme-choice-btn"));
+const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+const darkMql = window.matchMedia("(prefers-color-scheme: dark)");
 const serverStatusPill = document.getElementById("server-status-pill");
 const serverPingText = document.getElementById("server-ping-text");
 const lobbyVolBtn = document.getElementById("lobby-vol-btn");
@@ -316,10 +321,12 @@ let lastRenderedSettingsKey = "";
 
 // Populate static Material & Twemoji icons once
 navButtons.play.querySelector(".nav-icon").appendChild(createSvgIcon("basketball", 22));
-navButtons.rooms.querySelector(".nav-icon").appendChild(createSvgIcon("rooms", 22));
 navButtons.friends.querySelector(".nav-icon").appendChild(createSvgIcon("friends", 22));
 navButtons.rankings.querySelector(".nav-icon").appendChild(createSvgIcon("rankings", 22));
 navButtons.history.querySelector(".nav-icon").appendChild(createSvgIcon("history", 22));
+for (const slot of document.querySelectorAll(".theme-icon-slot")) {
+	setIconContent(slot, slot.dataset.icon, 20);
+}
 setIconContent(hudFsBtn, "fullscreen", 18);
 setIconContent(profileCloseBtn, "close", 20);
 setIconContent(inviteCloseBtn, "close", 20);
@@ -474,7 +481,7 @@ function switchNavPage(pageKey) {
 	for (const [key, sec] of Object.entries(pages)) {
 		sec.hidden = key !== pageKey;
 	}
-	if (pageKey === "rooms") brOnline.peer.refreshRooms();
+	if (pageKey === "play") brOnline.peer.refreshRooms();
 	else if (pageKey === "friends" && brOnline.user) brOnline.fetchFriends().then(() => renderFriends(brOnline.friendsData));
 	else if (pageKey === "rankings") refreshRankings();
 	else if (pageKey === "history" && brOnline.user) refreshHistory();
@@ -689,7 +696,7 @@ async function refreshRankings() {
 
 	if (res.me) {
 		myRankBanner.hidden = false;
-		myRankBanner.textContent = `Your Rank: #${res.me.rank} · ${res.me.tier} (${res.me.wins}W-${res.me.losses}L)`;
+		myRankBanner.textContent = `Your Rank: #${res.me.rank} · ${res.me.winRate}% Win Rate (${res.me.wins}W-${res.me.losses}L · ${res.me.tier})`;
 	} else {
 		myRankBanner.hidden = true;
 	}
@@ -713,9 +720,13 @@ async function refreshRankings() {
 
 		const sub = document.createElement("div");
 		sub.className = "row-sub";
-		sub.textContent = `@${item.username} · ${item.wins}W-${item.losses}L (${item.winRate}%)`;
+		sub.textContent = `@${item.username} · ${item.wins}W-${item.losses}L`;
 		main.append(title, sub);
-		row.appendChild(main);
+
+		const wrBadge = document.createElement("span");
+		wrBadge.className = "rank-wr-pill";
+		wrBadge.textContent = `${item.winRate}%`;
+		row.append(main, wrBadge);
 		rankingsListEl.appendChild(row);
 	}
 }
@@ -1044,6 +1055,68 @@ setupTabGroup(authTabs, [signinForm, signupForm], () => {
 	signupError.textContent = "";
 });
 
+// Dark Mode Toggle & Three-State Theme Controls (dark-mode-toggle)
+function getStoredColorScheme() {
+	try {
+		const v = localStorage.getItem("color-scheme");
+		return v === "light" || v === "dark" ? v : null;
+	} catch (_) {
+		return null;
+	}
+}
+
+function applyColorScheme(stored) {
+	if (colorSchemeMeta) {
+		colorSchemeMeta.content = stored === "light" || stored === "dark" ? stored : "light dark";
+	}
+	const activeChoice = stored || "system";
+	const sysLabel = darkMql.matches ? "Dark" : "Light";
+	for (const btn of themeChoiceBtns) {
+		const choice = btn.dataset.themeChoice;
+		const active = choice === activeChoice;
+		btn.classList.toggle("is-active", active);
+		btn.setAttribute("aria-pressed", active ? "true" : "false");
+		if (choice === "system") {
+			btn.textContent = `System (${sysLabel})`;
+		}
+	}
+}
+
+function toggleColorScheme() {
+	const systemDark = darkMql.matches;
+	const stored = getStoredColorScheme();
+	const renderedDark = stored === "dark" || (!stored && systemDark);
+	const target = renderedDark ? "light" : "dark";
+	if ((target === "dark") !== systemDark) {
+		try { localStorage.setItem("color-scheme", target); } catch (_) {}
+		applyColorScheme(target);
+	} else {
+		try { localStorage.removeItem("color-scheme"); } catch (_) {}
+		applyColorScheme(null);
+	}
+}
+
+applyColorScheme(getStoredColorScheme());
+for (const btn of [gateThemeBtn, lobbyThemeBtn]) {
+	btn?.addEventListener("click", toggleColorScheme);
+}
+for (const btn of themeChoiceBtns) {
+	btn.addEventListener("click", () => {
+		const choice = btn.dataset.themeChoice;
+		if (choice === "system") {
+			try { localStorage.removeItem("color-scheme"); } catch (_) {}
+			applyColorScheme(null);
+		} else if (choice === "light" || choice === "dark") {
+			try { localStorage.setItem("color-scheme", choice); } catch (_) {}
+			applyColorScheme(choice);
+		}
+	});
+}
+window.addEventListener("storage", (e) => {
+	if (e.key === "color-scheme") applyColorScheme(getStoredColorScheme());
+});
+darkMql.addEventListener("change", () => applyColorScheme(getStoredColorScheme()));
+
 // Bottom Navigation Wiring
 for (const [key, btn] of Object.entries(navButtons)) {
 	btn.addEventListener("click", () => switchNavPage(key));
@@ -1057,11 +1130,16 @@ lobbyVolBtn.addEventListener("click", (e) => {
 	lobbyVolBtn.setAttribute("aria-expanded", String(!next));
 });
 
+hudVolPopover.addEventListener("pointerdown", (e) => {
+	e.stopPropagation();
+});
+
 hudVolBtn.addEventListener("click", (e) => {
 	e.stopPropagation();
 	const next = !hudVolPopover.hidden;
 	hudVolPopover.hidden = next;
 	hudVolBtn.setAttribute("aria-expanded", String(!next));
+	hudVolBtn.blur();
 });
 
 document.addEventListener("pointerdown", (e) => {
@@ -1083,6 +1161,9 @@ for (const slider of [lobbyVolumeSlider, hudVolumeSlider]) {
 	});
 }
 
+hudVolumeSlider.addEventListener("change", () => hudVolumeSlider.blur());
+hudVolumeSlider.addEventListener("pointerup", () => hudVolumeSlider.blur());
+
 for (const muteBtn of [lobbyMuteBtn, hudMuteBtn]) {
 	muteBtn.addEventListener("click", () => {
 		if (brOnline.masterVolume > 0.001) {
@@ -1091,10 +1172,18 @@ for (const muteBtn of [lobbyMuteBtn, hudMuteBtn]) {
 		} else {
 			brOnline.setMasterVolume(lastNonZeroVolume > 0.05 ? lastNonZeroVolume : 0.8);
 		}
+		muteBtn.blur();
 	});
 }
 
-hudFsBtn.addEventListener("click", () => brOnline.toggleFullscreen());
+hudFsBtn.addEventListener("click", () => {
+	brOnline.toggleFullscreen();
+	hudFsBtn.blur();
+});
+
+for (const hudBtn of [hudVolBtn, hudMuteBtn, hudFsBtn, leaveMatchBtn]) {
+	hudBtn.addEventListener("mousedown", (e) => e.preventDefault());
+}
 
 // Show Password toggles
 for (const btn of document.querySelectorAll(".toggle-pw")) {
@@ -1341,8 +1430,10 @@ backLobbyBtn.addEventListener("click", () => {
 });
 
 for (const btn of document.querySelectorAll(".emote-btn")) {
+	btn.addEventListener("mousedown", (e) => e.preventDefault());
 	btn.addEventListener("click", () => {
 		brOnline.sendEmote(btn.dataset.emoji);
+		btn.blur();
 	});
 }
 

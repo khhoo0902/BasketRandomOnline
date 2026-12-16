@@ -46109,7 +46109,9 @@ void main(void) {
 				})
 			}
 			if (this._canvasManager) {
-				this._canvasManager.SetFullscreenMode(C3.CanvasManager._FullscreenModeNumberToString(projectData[12]));
+				const _fsMode = C3.CanvasManager._FullscreenModeNumberToString(projectData[12]);
+				this._canvasManager.SetFullscreenMode(_fsMode);
+				if (this._canvasManager.SetDocumentFullscreenMode) this._canvasManager.SetDocumentFullscreenMode(_fsMode);
 				this._canvasManager.SetFullscreenScalingQuality(projectData[23] ? "high" : "low");
 				this._canvasManager.SetMipmapsEnabled(projectData[24] !== 0);
 				this._canvasManager._SetGPUPowerPreference(projectData[34]);

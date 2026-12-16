@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_DIR="/opt/basket-random-online"
 REPO_URL="https://github.com/khhoo0902/BasketRandomOnline.git"
-DOMAIN="34-92-75-246.sslip.io"
+DOMAIN="34-96-135-77.sslip.io"
 
 echo "=== [1/6] Checking system resources & swap ==="
 free -m

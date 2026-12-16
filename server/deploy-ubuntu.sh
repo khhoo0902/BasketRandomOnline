@@ -28,10 +28,15 @@ if [ "$NODE_MAJOR" -lt 20 ]; then
   ARCH=$(dpkg --print-architecture)
   NODE_ARCH="x64"
   if [ "$ARCH" = "arm64" ]; then NODE_ARCH="arm64"; fi
-  curl -fsSL "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${NODE_ARCH}.tar.xz" -o /tmp/node.tar.xz
-  sudo tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
-  rm -f /tmp/node.tar.xz
+  curl -fsSL "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${NODE_ARCH}.tar.gz" -o /tmp/node.tar.gz
+  sudo tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1
+  rm -f /tmp/node.tar.gz
   echo "Updated Node version: $(node -v)"
+fi
+
+SERVICE_USER="$(id -un)"
+if id wongkaho6397 >/dev/null 2>&1; then
+  SERVICE_USER="wongkaho6397"
 fi
 
 echo "=== [3/6] Deploying app repository to ${APP_DIR} ==="
@@ -42,12 +47,14 @@ else
   sudo rm -rf "${APP_DIR}"
   sudo git clone "${REPO_URL}" "${APP_DIR}"
 fi
-sudo chown -R "$(id -un):$(id -gn)" "${APP_DIR}"
+sudo chown -R "${SERVICE_USER}:${SERVICE_USER}" "${APP_DIR}"
 
 cd "${APP_DIR}/server"
 npm install --omit=dev
+sudo chown -R "${SERVICE_USER}:${SERVICE_USER}" "${APP_DIR}"
 
 echo "=== [4/6] Configuring systemd service basket-random ==="
+pkill -f "basket-random-online/server/index.js" 2>/dev/null || true
 sudo tee /etc/systemd/system/basket-random.service >/dev/null <<EOF
 [Unit]
 Description=Basket Random Online Authoritative Game Server
@@ -55,7 +62,7 @@ After=network.target
 
 [Service]
 Type=simple
-User=$(id -un)
+User=${SERVICE_USER}
 WorkingDirectory=${APP_DIR}/server
 Environment=HOST=127.0.0.1
 Environment=PORT=3000

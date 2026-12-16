@@ -60246,7 +60246,7 @@ void main(void) {
 				this._body["SetType"](this._isImmovable ? 0 : 2);
 				this._body["SetAwake"](true)
 			}
-			_ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx) {
+			_ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx, velocityOnly = false) {
 				if (!this._isEnabled || !this._body || this._isImmovable) return null;
 				const wi = this._inst.GetWorldInfo();
 				const body = this._body;
@@ -60270,31 +60270,57 @@ void main(void) {
 				const dvy = targetVy - curVy;
 				const dav = targetAv - curAv;
 
-				if (dist < 0.35 && Math.abs(da) < 0.01 && Math.hypot(dvx, dvy) < 4) return null;
-
-				let newX;
-				let newY;
-				let newA;
-				let newVx;
-				let newVy;
-				let newAv;
+				if (dist < 0.4 && Math.abs(da) < 0.015 && Math.hypot(dvx, dvy) < 4) return null;
 
 				if (dist > snapDistPx) {
-					newX = targetX;
-					newY = targetY;
-					newA = curA + da;
-					newVx = targetVx;
-					newVy = targetVy;
-					newAv = targetAv;
-				} else {
-					const pBlend = Math.min(0.45, posBlend * (1 + dist / 8));
-					newX = curX + dx * pBlend;
-					newY = curY + dy * pBlend;
-					newA = curA + da * pBlend;
-					newVx = curVx + dvx * velBlend;
-					newVy = curVy + dvy * velBlend;
-					newAv = curAv + dav * velBlend;
+					const newX = targetX;
+					const newY = targetY;
+					const newA = curA + da;
+					wi.SetXY(newX, newY);
+					wi.SetAngle(newA);
+					wi.SetBboxChanged();
+
+					let bx = newX * worldScale;
+					let by = newY * worldScale;
+					if (this._actualCollisionMask === 2) {
+						const bquad = this._GetBoundingQuadExcludingMesh();
+						bx = bquad.midX() * worldScale;
+						by = bquad.midY() * worldScale;
+					}
+					body["SetTransform"](GetTempVec2A(bx, by), newA);
+					body["SetLinearVelocity"](GetTempVec2A(targetVx * worldScale, targetVy * worldScale));
+					body["SetAngularVelocity"](targetAv);
+					body["SetAwake"](true);
+
+					this._lastKnownX = wi.GetX();
+					this._lastKnownY = wi.GetY();
+					this._lastKnownAngle = wi.GetAngle();
+					return newA - curA;
 				}
+
+				if (velocityOnly) {
+					const posGain = posBlend;
+					const angGain = posBlend * 0.9;
+					const corrVx = Math.max(-100, Math.min(100, dx * posGain));
+					const corrVy = Math.max(-100, Math.min(100, dy * posGain));
+					const corrAv = Math.max(-4, Math.min(4, da * angGain));
+					const newVx = curVx + (targetVx + corrVx - curVx) * velBlend;
+					const newVy = curVy + (targetVy + corrVy - curVy) * velBlend;
+					const newAv = curAv + (targetAv + corrAv - curAv) * velBlend;
+
+					body["SetLinearVelocity"](GetTempVec2A(newVx * worldScale, newVy * worldScale));
+					body["SetAngularVelocity"](newAv);
+					body["SetAwake"](true);
+					return null;
+				}
+
+				const pBlend = Math.min(0.45, posBlend * (1 + dist / 8));
+				const newX = curX + dx * pBlend;
+				const newY = curY + dy * pBlend;
+				const newA = curA + da * pBlend;
+				const newVx = curVx + dvx * velBlend;
+				const newVy = curVy + dvy * velBlend;
+				const newAv = curAv + dav * velBlend;
 
 				wi.SetXY(newX, newY);
 				wi.SetAngle(newA);
@@ -60317,7 +60343,7 @@ void main(void) {
 				this._lastKnownAngle = wi.GetAngle();
 				return newA - curA;
 			}
-			_ShiftBy(dx, dy, dA = 0) {
+			_ShiftBy(dx, dy, dA = 0, vx = null, vy = null, av = null) {
 				if (!this._isEnabled || !this._body || this._isImmovable) return;
 				if (!dx && !dy && !dA) return;
 				const wi = this._inst.GetWorldInfo();
@@ -60337,6 +60363,12 @@ void main(void) {
 					by = bquad.midY() * worldScale;
 				}
 				body["SetTransform"](GetTempVec2A(bx, by), newA);
+				if (vx !== null && vy !== null) {
+					body["SetLinearVelocity"](GetTempVec2A(vx * worldScale, vy * worldScale));
+				}
+				if (av !== null) {
+					body["SetAngularVelocity"](av);
+				}
 				body["SetAwake"](true);
 				this._lastKnownX = wi.GetX();
 				this._lastKnownY = wi.GetY();
@@ -60557,11 +60589,11 @@ void main(void) {
 			get isImmovable() {
 				return map.get(this)._IsImmovable()
 			}
-			reconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx) {
-				return map.get(this)._ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx);
+			reconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx, velocityOnly = false) {
+				return map.get(this)._ReconcileBody(targetX, targetY, targetAngle, targetVx, targetVy, targetAv, posBlend, velBlend, snapDistPx, velocityOnly);
 			}
-			shiftBy(dx, dy, dA = 0) {
-				map.get(this)._ShiftBy(dx, dy, dA);
+			shiftBy(dx, dy, dA = 0, vx = null, vy = null, av = null) {
+				map.get(this)._ShiftBy(dx, dy, dA, vx, vy, av);
 			}
 			set isPreventRotation(p) {
 				map.get(this)._SetPreventRotate(p)

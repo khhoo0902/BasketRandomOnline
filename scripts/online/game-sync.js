@@ -1126,14 +1126,14 @@ class BasketRandomOnline {
 			const b = snap.bodies[i];
 			const p = predPos(b);
 			const isLeft = i >= 2;
-			const posBlend = isLeft ? (inGuestGrace ? 0.03 : 0.10) : 0.20;
-			const velBlend = isLeft ? (inGuestGrace ? 0.05 : 0.14) : 0.24;
-			const snapDist = isLeft ? (inGuestGrace ? 55 : 36) : 28;
+			const posGain = isLeft ? (inGuestGrace ? 1.5 : 5) : 8;
+			const velBlend = isLeft ? (inGuestGrace ? 0.06 : 0.16) : 0.28;
+			const snapDist = isLeft ? (inGuestGrace ? 70 : 52) : 48;
 			const [oldNx, oldNy] = inst.getImagePoint("head");
-			const dAngle = inst.behaviors.Physics.reconcileBody(p.x, p.y, p.a, b.vx, b.vy, b.av, posBlend, velBlend, snapDist);
+			const dAngle = inst.behaviors.Physics.reconcileBody(p.x, p.y, p.a, b.vx, b.vy, b.av, posGain, velBlend, snapDist, true);
 			if (dAngle !== null && headInsts[i]?.behaviors?.Physics?.shiftBy) {
 				const [newNx, newNy] = inst.getImagePoint("head");
-				headInsts[i].behaviors.Physics.shiftBy(newNx - oldNx, newNy - oldNy, dAngle);
+				headInsts[i].behaviors.Physics.shiftBy(newNx - oldNx, newNy - oldNy, dAngle, b.vx, b.vy, b.av);
 			}
 		}
 

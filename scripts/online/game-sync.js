@@ -204,12 +204,23 @@ class BasketRandomOnline {
 
 		// Side & room state
 		this.localName = sanitizePlayerName(this._readStorage(NAME_STORAGE_KEY, ""), "Player");
+		this.isHost = false;
+		this.myMemberId = "";
+		this.mySeat = "play"; // "play" | "spectate"
+		this.mySlot = -1;
+		this.isSpectator = false;
+		this.players = [null, null];
+		this.spectators = [];
+		this.maxSpectators = 6;
+		this.canStartMatch = false;
 		this.hostMeta = null;
 		this.guestMeta = null;
 		this.hostSide = "right";
-		this.mySide = "right";
+		this.mySide = "right"; // "left" | "right" | "spectator"
 		this.leftName = "Left";
 		this.rightName = "Right";
+		this.leftRttMs = 0;
+		this.rightRttMs = 0;
 		this.roomSettings = {
 			winScore: 5,
 			chars: [-1, 0, 1, 2],
@@ -357,16 +368,34 @@ class BasketRandomOnline {
 	toggleFullscreen() {
 		try {
 			if (document.fullscreenElement || document.webkitFullscreenElement) {
-				const exit = document.exitFullscreen || document.webkitExitFullscreen;
-				if (exit) exit.call(document).catch?.(() => {});
+				this.exitFullscreen();
 			} else {
 				this.tryEnterFullscreen();
 			}
 		} catch (_) {}
 	}
 
+	exitFullscreen() {
+		try {
+			if (document.fullscreenElement || document.webkitFullscreenElement) {
+				const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+				if (exit) {
+					const ret = exit.call(document);
+					if (ret && typeof ret.catch === "function") ret.catch(() => {});
+				}
+			}
+			if (screen.orientation && typeof screen.orientation.unlock === "function") {
+				screen.orientation.unlock();
+			}
+		} catch (_) {}
+	}
+
 	isOnlineActive() {
-		return this.phase === "playing" && (this.role === "host" || this.role === "guest") && !this.isTabPaused();
+		return (
+			this.phase === "playing" &&
+			(this.role === "host" || this.role === "guest" || this.role === "spectator") &&
+			!this.isTabPaused()
+		);
 	}
 
 	isFixedDtActive() {
@@ -587,6 +616,28 @@ class BasketRandomOnline {
 		this.peer.joinRoom(this.pin, displayName);
 	}
 
+	spectateRoom(pin, playerName) {
+		this.soundPlayer.unlock();
+		this._clearMatchBuffers();
+		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
+		this.localName = displayName;
+		this.role = "spectator";
+		this.pin = String(pin).trim();
+		this.pendingJoinPin = "";
+		this.peer.connect({ token: this.authToken, guestName: displayName });
+		this.peer.spectateRoom(this.pin, displayName);
+	}
+
+	setSeat(seat) {
+		if (this.phase !== "room" || !this.peer.connected) return;
+		this.peer.setSeat(seat);
+	}
+
+	kickMember(memberId) {
+		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
+		this.peer.kickMember(memberId);
+	}
+
 	requestJoinRoom(pin, playerName) {
 		this.soundPlayer.unlock();
 		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
@@ -614,20 +665,29 @@ class BasketRandomOnline {
 	}
 
 	updateSettings(nextSettings) {
-		if (this.role !== "host" || this.phase !== "room") return;
+		if (!this.isHost || this.phase !== "room") return;
 		this.peer.updateRoomSettings(nextSettings);
 	}
 
 	kickGuest() {
-		if (this.role !== "host" || this.phase !== "room") return;
+		if (!this.isHost || this.phase !== "room") return;
 		this.peer.kickGuest();
 	}
 
 	leaveLobbyOrMatch() {
 		this.wantAutoFullscreen = false;
+		this.exitFullscreen();
 		this._clearMatchBuffers();
 		this.peer.leaveRoom();
 		this.role = null;
+		this.isHost = false;
+		this.myMemberId = "";
+		this.mySeat = "play";
+		this.mySlot = -1;
+		this.isSpectator = false;
+		this.players = [null, null];
+		this.spectators = [];
+		this.canStartMatch = false;
 		this.pin = "";
 		this.hostMeta = null;
 		this.guestMeta = null;
@@ -644,15 +704,22 @@ class BasketRandomOnline {
 	getRoomState() {
 		return {
 			role: this.role,
+			isHost: this.isHost,
+			myId: this.myMemberId,
+			mySeat: this.mySeat,
+			mySlot: this.mySlot,
+			myReady: this.localRoomReady,
 			pin: this.pin,
 			phase: this.phase,
 			hostSide: this.hostSide,
-			host: this.hostMeta || { name: this.localName, flag: this.flag, device: "Desktop", rttMs: this.myRttMs, tier: this.user?.tier || "Guest" },
+			players: this.players,
+			spectators: this.spectators,
+			maxSpectators: this.maxSpectators,
+			canStart: this.canStartMatch,
+			host: this.hostMeta,
 			guest: this.guestMeta,
-			hostName: this.hostMeta?.name || this.localName,
-			guestName: this.guestMeta?.name || "",
 			hostReady: true,
-			guestReady: this.role === "guest" ? this.localRoomReady : this.remoteRoomReady,
+			guestReady: this.remoteRoomReady,
 			remoteJoined: this.remoteHelloReceived,
 			settings: this.roomSettings,
 			rttMs: this.myRttMs
@@ -660,35 +727,37 @@ class BasketRandomOnline {
 	}
 
 	getRemoteName() {
-		return this.role === "host" ? (this.guestMeta?.name || "Opponent") : (this.hostMeta?.name || "Host");
+		const opp = this.players.find((p) => p && p.id !== this.myMemberId);
+		return opp?.name || "Opponent";
 	}
 
 	hostStartMatch() {
 		this.soundPlayer.unlock();
-		if (this.role !== "host" || this.phase !== "room" || !this.peer.connected) return;
-		if (!this.remoteHelloReceived || !this.remoteRoomReady || this.startingMatch) return;
+		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
+		if (!this.canStartMatch || this.startingMatch) return;
 		this.startingMatch = true;
 		this.ui?.setStartingMatch?.(true);
 		this.wantAutoFullscreen = true;
-		this.tryEnterFullscreen();
+		if (this.mySeat === "play") this.tryEnterFullscreen();
 		this.peer.sendReliable("start-match", {});
 	}
 
 	toggleRoomReady() {
 		this.soundPlayer.unlock();
-		if (this.role !== "guest" || this.phase !== "room" || !this.peer.connected) return;
+		if (this.isHost || this.mySeat !== "play" || this.phase !== "room" || !this.peer.connected) return;
 		this.wantAutoFullscreen = true;
 		this.peer.sendReliable("room-ready", {});
 	}
 
 	returnToRoom() {
 		if (this.phase !== "gameover" || !this.peer.connected) return;
+		this.exitFullscreen();
 		this.peer.sendReliable("back-to-room", {});
 	}
 
 	requestRematch() {
 		this.soundPlayer.unlock();
-		if (this.phase !== "gameover" || !this.peer.connected || this.localRematchReady) return;
+		if (this.phase !== "gameover" || !this.peer.connected || this.localRematchReady || this.isSpectator) return;
 		this.wantAutoFullscreen = true;
 		this.tryEnterFullscreen();
 		this.localRematchReady = true;
@@ -697,7 +766,7 @@ class BasketRandomOnline {
 	}
 
 	sendEmote(emoji) {
-		if (this.phase !== "playing" || !this.peer.connected) return;
+		if (this.phase !== "playing" || this.isSpectator || !this.peer.connected) return;
 		this.peer.sendEmote(emoji);
 	}
 
@@ -793,25 +862,24 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onRoomState = (msg) => {
-			if (msg.yourRole === "host" || msg.yourRole === "guest") {
-				this.role = msg.yourRole;
-			}
+			this.isHost = Boolean(msg.isHost);
+			this.role = msg.yourRole || (this.isHost ? "host" : (msg.yourSeat === "spectate" ? "spectator" : "guest"));
+			this.myMemberId = msg.yourId || "";
+			this.mySeat = msg.yourSeat || "play";
+			this.mySlot = typeof msg.yourSlot === "number" ? msg.yourSlot : -1;
+			this.isSpectator = this.mySeat === "spectate";
+			this.localRoomReady = Boolean(msg.yourReady);
 			this.pin = msg.pin || this.pin;
-			this.hostSide = msg.hostSide === "left" ? "left" : "right";
-			this.mySide = this.role === "host" ? this.hostSide : (this.hostSide === "left" ? "right" : "left");
-			this.hostMeta = msg.host || null;
-			this.guestMeta = msg.guest || null;
-			this.remoteHelloReceived = Boolean(msg.remoteJoined);
+			this.players = Array.isArray(msg.players) ? msg.players : [null, null];
+			this.spectators = Array.isArray(msg.spectators) ? msg.spectators : [];
+			this.maxSpectators = msg.maxSpectators || 6;
+			this.canStartMatch = Boolean(msg.canStart);
+			this.hostMeta = this.players.find((p) => p?.isHost) || this.players[0] || null;
+			this.guestMeta = this.players.find((p) => p && p !== this.hostMeta) || null;
+			this.remoteHelloReceived = Boolean(this.players[0] && this.players[1]);
+			this.remoteRoomReady = this.canStartMatch;
 			if (msg.settings) this.roomSettings = msg.settings;
 			this.winScore = this.roomSettings?.winScore || 5;
-
-			if (this.role === "host") {
-				this.remoteRoomReady = Boolean(msg.guestReady);
-				this.localRoomReady = true;
-			} else {
-				this.localRoomReady = Boolean(msg.guestReady);
-				this.remoteRoomReady = true;
-			}
 
 			if (this.phase !== "playing" && this.phase !== "gameover") {
 				const enterNeeded = this.phase !== "room";
@@ -846,9 +914,15 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onKicked = (reason) => {
+			this.exitFullscreen();
 			this._clearMatchBuffers();
 			this.role = null;
+			this.isHost = false;
+			this.mySeat = "play";
+			this.isSpectator = false;
 			this.pin = "";
+			this.players = [null, null];
+			this.spectators = [];
 			this.hostMeta = null;
 			this.guestMeta = null;
 			this.phase = "lobby";
@@ -897,8 +971,14 @@ class BasketRandomOnline {
 		this.peer.onDisconnected = (reason) => {
 			this.startingMatch = false;
 			this.ui?.setStartingMatch?.(false);
+			this.exitFullscreen();
 			this._clearMatchBuffers();
 			this.role = null;
+			this.isHost = false;
+			this.mySeat = "play";
+			this.isSpectator = false;
+			this.players = [null, null];
+			this.spectators = [];
 			this.pin = "";
 			this.phase = "lobby";
 			this.ui?.setTabPause?.(false);
@@ -911,24 +991,27 @@ class BasketRandomOnline {
 			this.myRttMs = ms | 0;
 			this.ui?.updateServerConnection?.(this.peer.connected, this.myRttMs);
 			if (this.phase === "playing") {
-				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
-			} else if (this.phase === "room") {
-				if (this.role === "host" && this.hostMeta) this.hostMeta.rttMs = this.myRttMs;
-				else if (this.role === "guest" && this.guestMeta) this.guestMeta.rttMs = this.myRttMs;
-				this.ui?.updateRoomPings?.(this.hostMeta?.rttMs || 0, this.guestMeta?.rttMs || 0);
+				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps, this.isSpectator, this.leftRttMs, this.rightRttMs);
 			}
 		};
 
 		this.peer.onLatencySync = (msg) => {
-			const hRtt = msg.hostRttMs | 0;
-			const gRtt = msg.guestRttMs | 0;
-			if (this.hostMeta) this.hostMeta.rttMs = hRtt;
-			if (this.guestMeta) this.guestMeta.rttMs = gRtt;
-			this.oppRttMs = this.role === "host" ? gRtt : hRtt;
+			this.leftRttMs = msg.leftRttMs | 0;
+			this.rightRttMs = msg.rightRttMs | 0;
+			if (!this.isSpectator) {
+				this.oppRttMs = this.mySide === "left" ? this.rightRttMs : this.leftRttMs;
+			}
+			const pings = msg.pings || {};
+			for (const p of this.players) {
+				if (p && pings[p.id] !== undefined) p.rttMs = pings[p.id] | 0;
+			}
+			for (const s of this.spectators) {
+				if (s && pings[s.id] !== undefined) s.rttMs = pings[s.id] | 0;
+			}
 			if (this.phase === "playing") {
-				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
+				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps, this.isSpectator, this.leftRttMs, this.rightRttMs);
 			} else if (this.phase === "room") {
-				this.ui?.updateRoomPings?.(hRtt, gRtt);
+				this.ui?.updateRoomPings?.(pings);
 			}
 		};
 
@@ -951,19 +1034,23 @@ class BasketRandomOnline {
 			if (!msg || !msg.type) return;
 
 			if (msg.type === "back-to-room") {
-				if (this.phase === "gameover") {
+				if (this.phase === "gameover" || this.phase === "playing") {
 					this._enterRoomFromMatch();
 				}
+			} else if (msg.type === "match-aborted") {
+				this.exitFullscreen();
+				if (this.phase === "playing" || this.phase === "gameover") {
+					this._enterRoomFromMatch();
+				}
+				if (msg.reason) this.ui?.showToast?.(msg.reason, "info");
 			} else if (msg.type === "rematch-state") {
 				if (this.phase !== "gameover") return;
-				if (this.role === "host") {
-					this.localRematchReady = Boolean(msg.hostReady);
-					this.remoteRematchReady = Boolean(msg.guestReady);
-				} else {
-					this.localRematchReady = Boolean(msg.guestReady);
-					this.remoteRematchReady = Boolean(msg.hostReady);
+				if (!this.isSpectator) {
+					const mySlotIs0 = this.mySlot === 0;
+					this.localRematchReady = Boolean(mySlotIs0 ? msg.p0Ready : msg.p1Ready);
+					this.remoteRematchReady = Boolean(mySlotIs0 ? msg.p1Ready : msg.p0Ready);
 				}
-				this.ui?.updateRematchState?.(this.localRematchReady, this.remoteRematchReady, this.getRemoteName());
+				this.ui?.updateRematchState?.(this.localRematchReady, this.remoteRematchReady, this.getRemoteName(), this.isSpectator, msg.readyCount | 0);
 			} else if (msg.type === "round-start") {
 				this._onServerRoundStart(msg);
 			} else if (msg.type === "goal-scored") {
@@ -971,14 +1058,26 @@ class BasketRandomOnline {
 			} else if (msg.type === "match-over") {
 				this._onMatchOver(msg);
 			} else if (msg.type === "tab-pause") {
-				const hostAway = Boolean(msg.hostAway);
-				const guestAway = Boolean(msg.guestAway);
-				this.localAway = this.role === "host" ? hostAway : guestAway;
-				this.remoteAway = this.role === "host" ? guestAway : hostAway;
+				const p0Away = Boolean(msg.p0Away ?? msg.hostAway);
+				const p1Away = Boolean(msg.p1Away ?? msg.guestAway);
+				if (this.isSpectator) {
+					this.localAway = false;
+					this.remoteAway = p0Away || p1Away;
+				} else {
+					const myIs0 = this.mySlot === 0;
+					this.localAway = myIs0 ? p0Away : p1Away;
+					this.remoteAway = myIs0 ? p1Away : p0Away;
+				}
 				this._updateTabPauseState();
 			} else if (msg.type === "opponent-left") {
+				this.exitFullscreen();
 				this._clearMatchBuffers();
 				this.role = null;
+				this.isHost = false;
+				this.mySeat = "play";
+				this.isSpectator = false;
+				this.players = [null, null];
+				this.spectators = [];
 				this.pin = "";
 				this.hostMeta = null;
 				this.guestMeta = null;
@@ -992,6 +1091,7 @@ class BasketRandomOnline {
 	}
 
 	_enterRoomFromMatch() {
+		this.exitFullscreen();
 		this._clearMatchBuffers();
 		this.phase = "room";
 		this.ui?.setTabPause?.(false);
@@ -1007,9 +1107,25 @@ class BasketRandomOnline {
 		const gv = this.runtime.globalVars;
 		this.roundId = msg.roundId & 0xff;
 		this.hostSide = msg.hostSide === "left" ? "left" : "right";
-		this.mySide = this.role === "host" ? this.hostSide : (this.hostSide === "left" ? "right" : "left");
+		if (msg.yourSeat === "spectate" || msg.yourSide === "spectator") {
+			this.mySeat = "spectate";
+			this.isSpectator = true;
+			this.mySide = "spectator";
+		} else if (msg.yourSide === "left" || msg.yourSide === "right") {
+			this.mySeat = "play";
+			this.isSpectator = false;
+			this.mySide = msg.yourSide;
+		} else {
+			this.isSpectator = this.mySeat === "spectate";
+			this.mySide = this.isSpectator ? "spectator" : (this.mySlot === 0 ? this.hostSide : (this.hostSide === "left" ? "right" : "left"));
+		}
 		this.leftName = sanitizePlayerName(msg.leftName, "Left");
 		this.rightName = sanitizePlayerName(msg.rightName, "Right");
+		this.leftRttMs = msg.leftRttMs | 0;
+		this.rightRttMs = msg.rightRttMs | 0;
+		if (!this.isSpectator) {
+			this.oppRttMs = this.mySide === "left" ? this.rightRttMs : this.leftRttMs;
+		}
 		this.winScore = msg.winScore || 5;
 		this.activeRoundConfig = msg.roundConfig || null;
 
@@ -1036,28 +1152,33 @@ class BasketRandomOnline {
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
 		this.pauseSavedTimeScale = 1;
-		this.localAway = document.visibilityState !== "visible";
+		this.localAway = this.isSpectator ? false : document.visibilityState !== "visible";
 		this.remoteAway = false;
 		this._clearAllInputs();
 		this.pendingSeed = msg.seed >>> 0;
 		this.phase = "playing";
 
-		if (this.wantAutoFullscreen) {
+		if (this.wantAutoFullscreen && !this.isSpectator) {
 			this.tryEnterFullscreen();
 		}
 
 		this.ui?.enterMatch?.({
 			side: this.mySide,
+			isSpectator: this.isSpectator,
+			leftName: this.leftName,
+			rightName: this.rightName,
 			pin: this.pin,
 			localName: this.localName,
 			winScore: this.winScore,
 			myRttMs: this.myRttMs,
 			oppRttMs: this.oppRttMs,
+			leftRttMs: this.leftRttMs,
+			rightRttMs: this.rightRttMs,
 			fps: this.currentFps
 		});
 		this._triggerSeededLayoutRestart(this.pendingSeed);
 
-		if (this.localAway && this.peer.connected) {
+		if (this.localAway && !this.isSpectator && this.peer.connected) {
 			this.peer.sendReliable("player-away", { away: true });
 		}
 	}
@@ -1137,7 +1258,7 @@ class BasketRandomOnline {
 			this.fpsFrames = 0;
 			this.fpsLastMs = now;
 			if (this.phase === "playing") {
-				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
+				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps, this.isSpectator, this.leftRttMs, this.rightRttMs);
 			}
 		}
 
@@ -1445,12 +1566,16 @@ class BasketRandomOnline {
 			bg.isVisible = true;
 			bg.animationFrame = 0; // base grey sprite
 			const isLeftTag = bg.instVars?.which === 0;
-			const isMyTag = (isLeftTag && this.mySide === "left") || (!isLeftTag && this.mySide === "right");
 			try {
-				if (isMyTag) {
-					bg.colorRgb = this.mySide === "left" ? [1, 0.28, 0.28] : [0.3, 0.62, 1];
+				if (this.isSpectator || this.mySide === "spectator") {
+					bg.colorRgb = isLeftTag ? [1, 0.28, 0.28] : [0.3, 0.62, 1];
 				} else {
-					bg.colorRgb = [1, 1, 1]; // keep opponent score tag grey
+					const isMyTag = (isLeftTag && this.mySide === "left") || (!isLeftTag && this.mySide === "right");
+					if (isMyTag) {
+						bg.colorRgb = this.mySide === "left" ? [1, 0.28, 0.28] : [0.3, 0.62, 1];
+					} else {
+						bg.colorRgb = [1, 1, 1]; // keep opponent score tag grey
+					}
 				}
 			} catch (_) {}
 		}
@@ -1476,6 +1601,7 @@ class BasketRandomOnline {
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
 		this._clearAllInputs();
+		this.exitFullscreen();
 		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
 		if (this.runtime) {
@@ -1485,8 +1611,11 @@ class BasketRandomOnline {
 		this.ui?.showGameOver?.({
 			winner: msg.winner,
 			winnerSide: msg.winnerSide,
+			winnerName: msg.winnerName,
 			winnerRole: msg.winnerRole,
 			mySide: this.mySide,
+			isSpectator: this.isSpectator,
+			isHost: this.isHost,
 			role: this.role,
 			p1Score: msg.p1Score,
 			p2Score: msg.p2Score,
@@ -1577,7 +1706,7 @@ class BasketRandomOnline {
 
 	_bindVisibilityListeners() {
 		document.addEventListener("visibilitychange", () => {
-			if (this.phase !== "playing") return;
+			if (this.phase !== "playing" || this.isSpectator) return;
 			const away = document.visibilityState !== "visible";
 			if (away === this.localAway) return;
 			this.localAway = away;
@@ -1631,7 +1760,7 @@ class BasketRandomOnline {
 		};
 
 		window.addEventListener("keydown", (e) => {
-			if (this.phase !== "playing" || this.isTabPaused()) return;
+			if (this.phase !== "playing" || this.isTabPaused() || this.isSpectator) return;
 			if (isBlockedKeyTarget(e.target)) return;
 
 			if (e.code >= "Digit1" && e.code <= "Digit6") {
@@ -1665,7 +1794,7 @@ class BasketRandomOnline {
 		});
 
 		window.addEventListener("pointerdown", (e) => {
-			if (this.phase !== "playing" || this.isTabPaused()) return;
+			if (this.phase !== "playing" || this.isTabPaused() || this.isSpectator) return;
 			if (isBlockedPointerTarget(e.target)) return;
 			if (this.wantAutoFullscreen && !document.fullscreenElement) {
 				this.tryEnterFullscreen();
@@ -1690,7 +1819,7 @@ class BasketRandomOnline {
 	}
 
 	_sendInputNow() {
-		if (!this.peer.connected || (this.role !== "host" && this.role !== "guest")) return;
+		if (!this.peer.connected || this.isSpectator || (this.role !== "host" && this.role !== "guest")) return;
 		this.inputSeq = (this.inputSeq + 1) & 0xffff;
 		this.inputHistoryBits = ((this.inputHistoryBits << 1) | (this.localJump ? 1 : 0)) & 0xff;
 		const slot = this.role === "host" ? 1 : 2;
@@ -1706,7 +1835,7 @@ class BasketRandomOnline {
 	_startInputKeepalive() {
 		if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
 		this.keepaliveTimer = setInterval(() => {
-			if (this.phase !== "playing" || this.isTabPaused() || !this.peer.connected) return;
+			if (this.phase !== "playing" || this.isSpectator || this.isTabPaused() || !this.peer.connected) return;
 			if (this.localJump) {
 				this._sendInputNow();
 			}

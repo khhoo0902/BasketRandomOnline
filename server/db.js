@@ -18,12 +18,35 @@ const TIERS = [
 	{ minWins: 0, name: "Rookie" }
 ];
 
+const TIERS_ASC = [...TIERS].reverse();
+
 function getTier(wins) {
 	const w = Math.max(0, wins | 0);
 	for (const tier of TIERS) {
 		if (w >= tier.minWins) return tier.name;
 	}
 	return "Rookie";
+}
+
+function getTierProgress(wins) {
+	const w = Math.max(0, wins | 0);
+	let currentIdx = 0;
+	for (let i = 0; i < TIERS_ASC.length; i++) {
+		if (w >= TIERS_ASC[i].minWins) currentIdx = i;
+	}
+	const cur = TIERS_ASC[currentIdx];
+	const next = currentIdx + 1 < TIERS_ASC.length ? TIERS_ASC[currentIdx + 1] : null;
+	return {
+		name: cur.name,
+		minWins: cur.minWins,
+		nextTier: next
+			? {
+				name: next.name,
+				minWins: next.minWins,
+				winsNeeded: Math.max(0, next.minWins - w)
+			}
+			: null
+	};
 }
 
 function sanitizeUsername(raw) {
@@ -269,7 +292,7 @@ class JsonStore {
 		return { ok: true, user: this.getPublicUser(user) };
 	}
 
-	recordMatch({ leftUserId, leftName, rightUserId, rightName, leftScore, rightScore, winnerUserId, winnerSide, winScore }) {
+	recordMatch({ leftUserId, leftName, rightUserId, rightName, leftScore, rightScore, winnerUserId, winnerSide, winScore, forfeit = false }) {
 		if (leftUserId && this.data.users[leftUserId]) {
 			if (winnerSide === "left") this.data.users[leftUserId].wins = (this.data.users[leftUserId].wins | 0) + 1;
 			else this.data.users[leftUserId].losses = (this.data.users[leftUserId].losses | 0) + 1;
@@ -290,7 +313,8 @@ class JsonStore {
 			rightScore: rightScore | 0,
 			winnerUserId: winnerUserId || null,
 			winnerSide: winnerSide === "left" ? "left" : "right",
-			winScore: Math.max(1, winScore | 0)
+			winScore: Math.max(1, winScore | 0),
+			forfeit: Boolean(forfeit)
 		};
 
 		this.data.matches.unshift(match);
@@ -314,7 +338,8 @@ class JsonStore {
 				oppScore: isLeft ? m.rightScore : m.leftScore,
 				oppName: isLeft ? m.rightName : m.leftName,
 				won: isLeft ? m.winnerSide === "left" : m.winnerSide === "right",
-				winScore: m.winScore
+				winScore: m.winScore,
+				forfeit: Boolean(m.forfeit)
 			});
 			if (items.length >= limit) break;
 		}
@@ -361,9 +386,16 @@ class JsonStore {
 				tier: sorted[i].tier
 			};
 			if (i < limit) top.push(entry);
-			if (viewerUserId && entry.id === viewerUserId) me = entry;
+			if (viewerUserId && entry.id === viewerUserId) {
+				const prog = getTierProgress(sorted[i].wins);
+				me = {
+					...entry,
+					tierMinWins: prog.minWins,
+					nextTier: prog.nextTier
+				};
+			}
 		}
-		return { top, me };
+		return { top, me, tiers: TIERS_ASC };
 	}
 
 	getFriendIds(userId) {
@@ -486,7 +518,10 @@ class JsonStore {
 
 module.exports = {
 	JsonStore,
+	TIERS,
+	TIERS_ASC,
 	getTier,
+	getTierProgress,
 	sanitizeUsername,
 	sanitizeNickname
 };

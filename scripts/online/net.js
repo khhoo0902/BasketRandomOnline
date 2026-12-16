@@ -413,6 +413,17 @@ export class OnlinePeer {
 		return this._sendJson({ type: "join-room", pin: this.pin, name: playerName });
 	}
 
+	spectateRoom(pin, playerName = "") {
+		this.role = "spectator";
+		this.pin = String(pin).trim();
+		if (playerName) this.helloInfo.guestName = playerName;
+		return this._sendJson({ type: "spectate-room", pin: this.pin, name: playerName });
+	}
+
+	setSeat(seat) {
+		return this._sendJson({ type: "set-seat", seat: seat === "spectate" ? "spectate" : "play" });
+	}
+
 	requestJoinRoom(pin, playerName = "") {
 		this.role = "guest";
 		const cleanPin = String(pin).trim();
@@ -436,6 +447,10 @@ export class OnlinePeer {
 		this.role = null;
 		this.pin = "";
 		return this._sendJson({ type: "leave-room" });
+	}
+
+	kickMember(memberId) {
+		return this._sendJson({ type: "kick-member", memberId });
 	}
 
 	kickGuest() {

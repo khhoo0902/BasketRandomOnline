@@ -244,7 +244,35 @@ window.addEventListener("keydown", function(e) {
 
 		<!-- PAGE 4: RANKINGS -->
 		<section id="page-rankings" class="page-stack" hidden aria-label="Rankings">
-			<div id="my-rank-banner" class="card my-rank-banner" hidden></div>
+			<div id="my-rank-banner" class="card my-rank-card" hidden>
+				<div class="my-rank-top">
+					<span id="my-rank-num" class="rank-num-pill">#1</span>
+					<div class="my-rank-identity">
+						<div class="my-rank-title-row">
+							<strong id="my-rank-name" class="row-name">Player</strong>
+							<span id="my-rank-tier" class="tier-badge">Rookie</span>
+						</div>
+						<span id="my-rank-record" class="row-sub">0W-0L</span>
+					</div>
+					<span id="my-rank-wr" class="rank-wr-pill">0%</span>
+				</div>
+				<div class="rank-progress-wrap">
+					<div class="rank-progress-meta">
+						<span id="rank-progress-label">0 wins</span>
+						<span id="rank-progress-pct" class="rank-progress-pct">0%</span>
+					</div>
+					<progress id="rank-tier-progress" class="tier-progress" max="100" value="0" aria-labelledby="rank-progress-label"></progress>
+				</div>
+			</div>
+
+			<div id="rank-tiers-card" class="card section-card">
+				<div class="card-head">
+					<h2>Rank Tiers</h2>
+					<span class="row-sub">Ranked by Win Rate · Tiers by Wins</span>
+				</div>
+				<div id="rank-tiers-grid" class="tiers-grid"></div>
+			</div>
+
 			<div class="card list-card">
 				<div class="card-head">
 					<h2>Leaderboard</h2>
@@ -284,48 +312,27 @@ window.addEventListener("keydown", function(e) {
 			</div>
 
 			<div class="room-columns">
-				<div class="card matchup-card">
-					<div class="card-head">
-						<h2>Players</h2>
-						<span class="meta-chip">Random Sides</span>
+				<div class="room-left-col">
+					<div class="card matchup-card">
+						<div class="card-head">
+							<h2>Players</h2>
+							<span class="meta-chip">Random Sides</span>
+						</div>
+						<div id="room-slot-0" class="player-slot-card"></div>
+						<div class="vs-divider" aria-hidden="true">VS</div>
+						<div id="room-slot-1" class="player-slot-card"></div>
 					</div>
 
-					<div class="player-slot-card host-slot">
-						<div class="slot-head">
-							<span class="slot-role-badge is-host">Host</span>
-							<span id="room-host-ping" class="ping-chip">0 ms</span>
-						</div>
-						<div class="slot-identity">
-							<span id="room-host-flag" class="flag-slot"></span>
-							<strong id="room-host-name" class="slot-name">Host</strong>
-						</div>
-						<div class="slot-meta">
-							<span id="room-host-device" class="meta-chip"></span>
-							<span id="room-host-tier" class="meta-chip">Guest</span>
-						</div>
-					</div>
-
-					<div class="vs-divider" aria-hidden="true">VS</div>
-
-					<div class="player-slot-card guest-slot">
-						<div class="slot-head">
-							<span id="room-guest-status" class="slot-role-badge">Empty</span>
-							<span id="room-guest-ping" class="ping-chip" hidden>0 ms</span>
-						</div>
-						<div id="room-guest-empty-actions" class="slot-empty-actions">
-							<span class="slot-waiting-text">Waiting for opponent</span>
-							<button type="button" id="room-invite-btn" class="btn-secondary btn-sm" hidden>Invite</button>
-						</div>
-						<div id="room-guest-filled" class="slot-filled" hidden>
-							<div class="slot-identity">
-								<span id="room-guest-flag" class="flag-slot"></span>
-								<strong id="room-guest-name" class="slot-name">Opponent</strong>
+					<div class="card spectators-card">
+						<div class="card-head">
+							<div class="spectators-title-group">
+								<h2>Spectators</h2>
+								<span id="spectators-count-badge" class="count-pill">0 / 6</span>
 							</div>
-							<div class="slot-meta">
-								<span id="room-guest-device" class="meta-chip"></span>
-								<span id="room-guest-tier" class="meta-chip">Guest</span>
-								<button type="button" id="kick-guest-btn" class="btn-danger-outline btn-xs" hidden>Kick</button>
-							</div>
+							<button type="button" id="switch-seat-btn" class="btn-outline btn-xs">Spectate</button>
+						</div>
+						<div id="room-spectators-list" class="item-list">
+							<div class="empty-state compact-empty">No spectators</div>
 						</div>
 					</div>
 				</div>

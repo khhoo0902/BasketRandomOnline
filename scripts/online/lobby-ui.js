@@ -202,6 +202,15 @@ const friendsCountBadge = document.getElementById("friends-count-badge");
 const friendsListEl = document.getElementById("friends-list");
 
 const myRankBanner = document.getElementById("my-rank-banner");
+const myRankNum = document.getElementById("my-rank-num");
+const myRankName = document.getElementById("my-rank-name");
+const myRankTier = document.getElementById("my-rank-tier");
+const myRankRecord = document.getElementById("my-rank-record");
+const myRankWr = document.getElementById("my-rank-wr");
+const rankProgressLabel = document.getElementById("rank-progress-label");
+const rankProgressPct = document.getElementById("rank-progress-pct");
+const rankTierProgress = document.getElementById("rank-tier-progress");
+const rankTiersGrid = document.getElementById("rank-tiers-grid");
 const rankingsListEl = document.getElementById("rankings-list");
 const historyListEl = document.getElementById("history-list");
 
@@ -213,22 +222,13 @@ const copyPinBtn = document.getElementById("copy-pin-btn");
 const copyLinkBtn = document.getElementById("copy-link-btn");
 const joinRequestsBar = document.getElementById("join-requests-bar");
 const joinRequestsList = document.getElementById("join-requests-list");
-const roomHostFlag = document.getElementById("room-host-flag");
-const roomHostName = document.getElementById("room-host-name");
-const roomHostPing = document.getElementById("room-host-ping");
-const roomHostDevice = document.getElementById("room-host-device");
-const roomHostTier = document.getElementById("room-host-tier");
-
-const roomGuestStatus = document.getElementById("room-guest-status");
-const roomGuestPing = document.getElementById("room-guest-ping");
-const roomGuestEmptyActions = document.getElementById("room-guest-empty-actions");
-const roomInviteBtn = document.getElementById("room-invite-btn");
-const roomGuestFilled = document.getElementById("room-guest-filled");
-const roomGuestFlag = document.getElementById("room-guest-flag");
-const roomGuestName = document.getElementById("room-guest-name");
-const roomGuestDevice = document.getElementById("room-guest-device");
-const roomGuestTier = document.getElementById("room-guest-tier");
-const kickGuestBtn = document.getElementById("kick-guest-btn");
+const roomSlotEls = [
+	document.getElementById("room-slot-0"),
+	document.getElementById("room-slot-1")
+];
+const spectatorsCountBadge = document.getElementById("spectators-count-badge");
+const switchSeatBtn = document.getElementById("switch-seat-btn");
+const roomSpectatorsList = document.getElementById("room-spectators-list");
 
 const settingsLockNote = document.getElementById("settings-lock-note");
 const winscoreDec = document.getElementById("winscore-dec");
@@ -539,36 +539,59 @@ function renderRoomsList(rooms, pendingPin = "") {
 		sub.className = "row-sub";
 		sub.appendChild(createSvgIcon(r.hostDevice === "Mobile" ? "smartphone" : "desktop", 14));
 		const metaTxt = document.createElement("span");
-		const statusText = r.playerCount >= 2 ? "Full" : "Open";
-		metaTxt.textContent = `${r.hostDevice === "Mobile" ? "Mobile" : "Desktop"} · First to ${r.winScore} · ${statusText}`;
+		const pCount = Number(r.playerCount || 0);
+		const sCount = Number(r.spectatorCount || 0);
+		const maxSpec = Number(r.maxSpectators || 6);
+		const specText = sCount > 0 ? ` · ${sCount} Watching` : "";
+		metaTxt.textContent = `${r.hostDevice === "Mobile" ? "Mobile" : "Desktop"} · First to ${r.winScore} · ${pCount}/2 Players${specText}`;
 		sub.appendChild(metaTxt);
 
 		main.append(title, sub);
 
 		const actions = document.createElement("div");
 		actions.className = "row-actions";
-		const btn = document.createElement("button");
-		btn.type = "button";
-		btn.className = "btn-sm";
 
 		if (pendingPin === r.pin) {
-			btn.classList.add("btn-outline");
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.className = "btn-sm btn-outline";
 			btn.textContent = "Cancel";
 			btn.addEventListener("click", () => brOnline.cancelPendingJoin());
-		} else if (r.playerCount >= 2 || r.status !== "waiting") {
-			btn.classList.add("btn-ghost");
-			btn.textContent = r.status === "playing" ? "Playing" : "Full";
-			btn.disabled = true;
+			actions.appendChild(btn);
+		} else if (r.status === "playing" || pCount >= 2 || r.status !== "waiting") {
+			const specBtn = document.createElement("button");
+			specBtn.type = "button";
+			specBtn.className = "btn-sm";
+			if (sCount >= maxSpec) {
+				specBtn.classList.add("btn-ghost");
+				specBtn.textContent = "Full";
+				specBtn.disabled = true;
+			} else {
+				specBtn.classList.add("btn-secondary");
+				specBtn.textContent = "Spectate";
+				specBtn.addEventListener("click", () => brOnline.spectateRoom(r.pin, brOnline.localName));
+			}
+			actions.appendChild(specBtn);
 		} else {
-			btn.classList.add("btn-primary");
-			btn.textContent = "Request";
-			btn.addEventListener("click", () => {
+			if (sCount < maxSpec) {
+				const watchBtn = document.createElement("button");
+				watchBtn.type = "button";
+				watchBtn.className = "btn-sm btn-outline";
+				watchBtn.textContent = "Spectate";
+				watchBtn.addEventListener("click", () => brOnline.spectateRoom(r.pin, brOnline.localName));
+				actions.appendChild(watchBtn);
+			}
+			const reqBtn = document.createElement("button");
+			reqBtn.type = "button";
+			reqBtn.className = "btn-sm btn-primary";
+			reqBtn.textContent = "Request";
+			reqBtn.addEventListener("click", () => {
 				brOnline.requestJoinRoom(r.pin, brOnline.localName);
 				renderRoomsList(list, r.pin);
 			});
+			actions.appendChild(reqBtn);
 		}
 
-		actions.appendChild(btn);
 		row.append(main, actions);
 		roomsListEl.appendChild(row);
 	}
@@ -682,8 +705,40 @@ function renderFriends(data) {
 	}
 }
 
+const DEFAULT_TIERS = [
+	{ name: "Rookie", minWins: 0 },
+	{ name: "Bronze", minWins: 3 },
+	{ name: "Silver", minWins: 8 },
+	{ name: "Gold", minWins: 15 },
+	{ name: "Platinum", minWins: 25 },
+	{ name: "Diamond", minWins: 40 },
+	{ name: "Master", minWins: 60 }
+];
+
+function renderTiersCard(tiers, me) {
+	if (!rankTiersGrid) return;
+	const list = Array.isArray(tiers) && tiers.length ? tiers : DEFAULT_TIERS;
+	rankTiersGrid.textContent = "";
+	const myWins = me ? (me.wins | 0) : -1;
+	for (const t of list) {
+		const chip = document.createElement("div");
+		const isCurrent = Boolean(me && me.tier === t.name);
+		const isUnlocked = Boolean(me && myWins >= t.minWins);
+		chip.className = `tier-step-chip${isUnlocked ? " is-unlocked" : ""}${isCurrent ? " is-current" : ""}`;
+		const nameEl = document.createElement("span");
+		nameEl.className = "tier-step-name";
+		nameEl.textContent = t.name;
+		const reqEl = document.createElement("span");
+		reqEl.className = "tier-step-req";
+		reqEl.textContent = t.minWins === 0 ? "0+ wins" : `${t.minWins}+ wins`;
+		chip.append(nameEl, reqEl);
+		rankTiersGrid.appendChild(chip);
+	}
+}
+
 async function refreshRankings() {
 	const res = await brOnline.fetchLeaderboard();
+	renderTiersCard(res?.tiers, res?.me);
 	rankingsListEl.textContent = "";
 	if (!res.ok || !Array.isArray(res.top) || res.top.length === 0) {
 		myRankBanner.hidden = true;
@@ -695,8 +750,28 @@ async function refreshRankings() {
 	}
 
 	if (res.me) {
+		const me = res.me;
 		myRankBanner.hidden = false;
-		myRankBanner.textContent = `Your Rank: #${res.me.rank} · ${res.me.winRate}% Win Rate (${res.me.wins}W-${res.me.losses}L · ${res.me.tier})`;
+		myRankNum.textContent = `#${me.rank}`;
+		myRankName.textContent = me.nickname || me.username;
+		myRankTier.textContent = me.tier;
+		myRankRecord.textContent = `${me.wins}W-${me.losses}L`;
+		myRankWr.textContent = `${me.winRate}%`;
+		if (me.nextTier) {
+			const base = me.tierMinWins | 0;
+			const span = Math.max(1, me.nextTier.minWins - base);
+			const cur = Math.max(0, me.wins - base);
+			const pct = Math.min(100, Math.round((cur / span) * 100));
+			rankProgressLabel.textContent = `${me.wins} / ${me.nextTier.minWins} wins · ${me.nextTier.winsNeeded} more for ${me.nextTier.name}`;
+			rankProgressPct.textContent = `${pct}%`;
+			rankTierProgress.max = span;
+			rankTierProgress.value = Math.min(span, cur);
+		} else {
+			rankProgressLabel.textContent = `${me.wins} wins · Top tier reached`;
+			rankProgressPct.textContent = "MAX";
+			rankTierProgress.max = 100;
+			rankTierProgress.value = 100;
+		}
 	} else {
 		myRankBanner.hidden = true;
 	}
@@ -761,7 +836,7 @@ async function refreshHistory() {
 
 		const sub = document.createElement("div");
 		sub.className = "row-sub";
-		sub.textContent = `First to ${m.winScore} · ${timeAgo(m.playedAt)} ago`;
+		sub.textContent = `First to ${m.winScore}${m.forfeit ? " · Forfeit" : ""} · ${timeAgo(m.playedAt)} ago`;
 		main.append(title, sub);
 		row.appendChild(main);
 		historyListEl.appendChild(row);
@@ -813,7 +888,7 @@ function renderRoomSettings(settings, isHost) {
 }
 
 function renderJoinRequests() {
-	const isHost = brOnline.role === "host";
+	const isHost = brOnline.isHost;
 	joinRequestsList.textContent = "";
 	joinRequestsBar.hidden = !isHost || pendingRequests.length === 0;
 	if (!isHost) return;
@@ -848,75 +923,215 @@ function renderJoinRequests() {
 	}
 }
 
+function renderPlayerSlot(slotEl, slotIdx, player, state) {
+	if (!slotEl) return;
+	slotEl.textContent = "";
+	const isHost = Boolean(state.isHost);
+	const head = document.createElement("div");
+	head.className = "slot-head";
+
+	const badges = document.createElement("div");
+	badges.className = "slot-role-badges";
+
+	if (player) {
+		const isMe = player.id === state.myId;
+		if (player.isHost) {
+			const hb = document.createElement("span");
+			hb.className = "slot-role-badge is-host";
+			hb.textContent = isMe ? "Host (You)" : "Host";
+			badges.appendChild(hb);
+		} else {
+			const rb = document.createElement("span");
+			rb.className = `slot-role-badge ${player.ready ? "is-ready" : ""}`;
+			const rTxt = player.ready ? "Ready" : "Not Ready";
+			rb.textContent = isMe ? `${rTxt} (You)` : rTxt;
+			badges.appendChild(rb);
+		}
+		const ping = document.createElement("span");
+		ping.className = "ping-chip";
+		ping.dataset.pingId = player.id;
+		ping.textContent = `${player.rttMs || 0} ms`;
+		head.append(badges, ping);
+
+		const ident = document.createElement("div");
+		ident.className = "slot-identity";
+		const fs = document.createElement("span");
+		fs.className = "flag-slot";
+		fs.appendChild(createFlagNode(player.countryCode));
+		const nm = document.createElement("strong");
+		nm.className = "slot-name";
+		nm.textContent = player.name || `Player ${slotIdx + 1}`;
+		ident.append(fs, nm);
+
+		const meta = document.createElement("div");
+		meta.className = "slot-meta";
+		const dev = document.createElement("span");
+		dev.className = "meta-chip";
+		setDeviceChip(dev, player.device);
+		const tier = document.createElement("span");
+		tier.className = "meta-chip";
+		tier.textContent = player.tier && player.tier !== "Guest" ? `${player.tier} (${player.wins || 0}W)` : "Guest";
+		meta.append(dev, tier);
+
+		if (isHost && !isMe) {
+			const kickBtn = document.createElement("button");
+			kickBtn.type = "button";
+			kickBtn.className = "btn-danger-outline btn-xs";
+			kickBtn.textContent = "Kick";
+			kickBtn.addEventListener("click", () => brOnline.kickMember(player.id));
+			meta.appendChild(kickBtn);
+		}
+
+		slotEl.append(head, ident, meta);
+	} else {
+		const eb = document.createElement("span");
+		eb.className = "slot-role-badge";
+		eb.textContent = `Slot ${slotIdx + 1} · Open`;
+		badges.appendChild(eb);
+		head.appendChild(badges);
+
+		const emptyRow = document.createElement("div");
+		emptyRow.className = "slot-empty-actions";
+		const waitTxt = document.createElement("span");
+		waitTxt.className = "slot-waiting-text";
+		waitTxt.textContent = "Waiting for player";
+		const actRow = document.createElement("div");
+		actRow.className = "slot-action-row";
+
+		if (state.mySeat === "spectate") {
+			const playBtn = document.createElement("button");
+			playBtn.type = "button";
+			playBtn.className = "btn-primary btn-xs";
+			playBtn.textContent = "Join Slot";
+			playBtn.addEventListener("click", () => brOnline.setSeat("play"));
+			actRow.appendChild(playBtn);
+		}
+		if (isHost && brOnline.user) {
+			const invBtn = document.createElement("button");
+			invBtn.type = "button";
+			invBtn.className = "btn-secondary btn-xs";
+			invBtn.textContent = "Invite";
+			invBtn.addEventListener("click", openInviteModal);
+			actRow.appendChild(invBtn);
+		}
+
+		emptyRow.append(waitTxt, actRow);
+		slotEl.append(head, emptyRow);
+	}
+}
+
 function updateRoomScreen(state) {
 	if (!state) return;
-	const isHost = state.role === "host";
+	const isHost = Boolean(state.isHost);
+	const players = Array.isArray(state.players) ? state.players : [null, null];
+	const spectators = Array.isArray(state.spectators) ? state.spectators : [];
+	const maxSpec = state.maxSpectators || 6;
+
 	roomPinBadge.textContent = `PIN ${formatPin(state.pin)}`;
 
-	const host = state.host || {};
-	roomHostFlag.textContent = "";
-	roomHostFlag.appendChild(createFlagNode(host.countryCode));
-	roomHostName.textContent = host.name || "Host";
-	roomHostPing.textContent = `${host.rttMs || 0} ms`;
-	setDeviceChip(roomHostDevice, host.device);
-	roomHostTier.textContent = host.tier && host.tier !== "Guest" ? `${host.tier} (${host.wins || 0}W)` : "Guest";
+	renderPlayerSlot(roomSlotEls[0], 0, players[0], state);
+	renderPlayerSlot(roomSlotEls[1], 1, players[1], state);
 
-	const guest = state.guest;
-	const hasGuest = Boolean(state.remoteJoined && guest);
-	roomGuestEmptyActions.hidden = hasGuest;
-	roomGuestFilled.hidden = !hasGuest;
-	roomGuestPing.hidden = !hasGuest;
-	roomInviteBtn.hidden = !(isHost && !hasGuest && brOnline.user);
-
-	if (hasGuest) {
-		roomGuestFlag.textContent = "";
-		roomGuestFlag.appendChild(createFlagNode(guest.countryCode));
-		roomGuestName.textContent = guest.name || "Opponent";
-		roomGuestPing.textContent = `${guest.rttMs || 0} ms`;
-		setDeviceChip(roomGuestDevice, guest.device);
-		roomGuestTier.textContent = guest.tier && guest.tier !== "Guest" ? `${guest.tier} (${guest.wins || 0}W)` : "Guest";
-		kickGuestBtn.hidden = !isHost;
-
-		if (state.guestReady) {
-			roomGuestStatus.textContent = "Ready";
-			roomGuestStatus.className = "slot-role-badge is-ready";
-		} else {
-			roomGuestStatus.textContent = "Not Ready";
-			roomGuestStatus.className = "slot-role-badge";
-		}
+	spectatorsCountBadge.textContent = `${spectators.length} / ${maxSpec}`;
+	const openPlayerSlot = !players[0] || !players[1];
+	if (state.mySeat === "spectate") {
+		switchSeatBtn.textContent = "Switch to Play";
+		switchSeatBtn.disabled = !openPlayerSlot;
 	} else {
-		roomGuestStatus.textContent = "Empty";
-		roomGuestStatus.className = "slot-role-badge";
-		kickGuestBtn.hidden = true;
+		switchSeatBtn.textContent = "Move to Spectate";
+		switchSeatBtn.disabled = spectators.length >= maxSpec;
+	}
+
+	roomSpectatorsList.textContent = "";
+	if (spectators.length === 0) {
+		const empty = document.createElement("div");
+		empty.className = "empty-state compact-empty";
+		empty.textContent = "No spectators";
+		roomSpectatorsList.appendChild(empty);
+	} else {
+		for (const sp of spectators) {
+			const row = document.createElement("div");
+			row.className = "list-row";
+
+			const main = document.createElement("div");
+			main.className = "row-main";
+			const title = document.createElement("div");
+			title.className = "row-title";
+			title.appendChild(createFlagNode(sp.countryCode));
+			const n = document.createElement("span");
+			n.className = "row-name";
+			n.textContent = sp.id === state.myId ? `${sp.name} (You)` : sp.name;
+			title.appendChild(n);
+			if (sp.isHost) {
+				const hb = document.createElement("span");
+				hb.className = "tier-badge";
+				hb.textContent = "Host";
+				title.appendChild(hb);
+			}
+
+			const sub = document.createElement("div");
+			sub.className = "row-sub";
+			sub.appendChild(createSvgIcon(sp.device === "Mobile" ? "smartphone" : "desktop", 14));
+			const subTxt = document.createElement("span");
+			subTxt.textContent = sp.tier && sp.tier !== "Guest" ? sp.tier : "Guest";
+			const ping = document.createElement("span");
+			ping.className = "ping-chip";
+			ping.dataset.pingId = sp.id;
+			ping.textContent = `${sp.rttMs || 0} ms`;
+			sub.append(subTxt, ping);
+
+			main.append(title, sub);
+			row.appendChild(main);
+
+			if (isHost && sp.id !== state.myId) {
+				const actions = document.createElement("div");
+				actions.className = "row-actions";
+				const kBtn = document.createElement("button");
+				kBtn.type = "button";
+				kBtn.className = "btn-danger-outline btn-xs";
+				kBtn.textContent = "Kick";
+				kBtn.addEventListener("click", () => brOnline.kickMember(sp.id));
+				actions.appendChild(kBtn);
+				row.appendChild(actions);
+			}
+			roomSpectatorsList.appendChild(row);
+		}
 	}
 
 	renderRoomSettings(state.settings, isHost);
 	renderJoinRequests();
 
+	const hasTwoPlayers = Boolean(players[0] && players[1]);
+	const unreadyGuest = players.find((p) => p && !p.isHost && !p.ready);
+
 	if (isHost) {
 		startMatchBtn.hidden = false;
 		readyToggleBtn.hidden = true;
-		startMatchBtn.disabled = !(hasGuest && state.guestReady) || brOnline.startingMatch;
+		startMatchBtn.disabled = !state.canStart || brOnline.startingMatch;
 		startMatchBtn.textContent = brOnline.startingMatch ? "Starting..." : "Start Match";
-		if (!hasGuest) {
-			roomStatus.textContent = "Share PIN or invite a friend.";
-		} else if (!state.guestReady) {
-			roomStatus.textContent = `Waiting for ${guest.name} to press Ready`;
+		if (!hasTwoPlayers) {
+			roomStatus.textContent = "Need 2 players in slots to start.";
+		} else if (unreadyGuest) {
+			roomStatus.textContent = `Waiting for ${unreadyGuest.name} to press Ready`;
 		} else {
-			roomStatus.textContent = `${guest.name} is ready`;
+			roomStatus.textContent = "All players ready";
 		}
-	} else {
+	} else if (state.mySeat === "play") {
 		startMatchBtn.hidden = true;
 		readyToggleBtn.hidden = false;
-		if (state.guestReady) {
+		if (state.myReady) {
 			readyToggleBtn.textContent = "Ready ✓";
 			readyToggleBtn.classList.add("btn-ready-active");
-			roomStatus.textContent = `Waiting for ${host.name} to start`;
+			roomStatus.textContent = hasTwoPlayers ? "Waiting for host to start" : "Waiting for second player";
 		} else {
 			readyToggleBtn.textContent = "Ready";
 			readyToggleBtn.classList.remove("btn-ready-active");
 			roomStatus.textContent = "Press Ready when set";
 		}
+	} else {
+		startMatchBtn.hidden = true;
+		readyToggleBtn.hidden = true;
+		roomStatus.textContent = hasTwoPlayers ? "Spectating · Waiting for host to start" : "Spectating · Waiting for players";
 	}
 }
 
@@ -963,9 +1178,13 @@ function updateNameTags({ coords, leftName, rightName, mySide, emotes }) {
 			el.textContent = desiredName;
 		}
 
-		const isMyTeam = (isRightSide && mySide === "right") || (!isRightSide && mySide === "left");
+		const isMyTeam =
+			mySide === "spectator" ||
+			(isRightSide && mySide === "right") ||
+			(!isRightSide && mySide === "left");
+		const teamSide = isRightSide ? "right" : "left";
 		const targetClass = isMyTeam
-			? (mySide === "left" ? "char-name-tag team-left" : "char-name-tag team-right")
+			? (teamSide === "left" ? "char-name-tag team-left" : "char-name-tag team-right")
 			: "char-name-tag team-grey";
 		if (lastTagClasses[i] !== targetClass) {
 			lastTagClasses[i] = targetClass;
@@ -1321,7 +1540,7 @@ pinInput.addEventListener("input", () => {
 });
 
 // Invite Friend Modal
-roomInviteBtn.addEventListener("click", async () => {
+async function openInviteModal() {
 	if (!brOnline.user) return;
 	await brOnline.fetchFriends();
 	const onlineFriends = (brOnline.friendsData.friends || []).filter((f) => f.online);
@@ -1357,7 +1576,7 @@ roomInviteBtn.addEventListener("click", async () => {
 		}
 	}
 	if (!inviteDialog.open) inviteDialog.showModal();
-});
+}
 
 toastAcceptBtn.addEventListener("click", () => {
 	if (pendingInvitePin) {
@@ -1398,7 +1617,9 @@ for (const btn of scorePresetBtns) {
 	});
 }
 
-kickGuestBtn.addEventListener("click", () => brOnline.kickGuest());
+switchSeatBtn.addEventListener("click", () => {
+	brOnline.setSeat(brOnline.mySeat === "spectate" ? "play" : "spectate");
+});
 startMatchBtn.addEventListener("click", () => brOnline.hostStartMatch());
 readyToggleBtn.addEventListener("click", () => brOnline.toggleRoomReady());
 
@@ -1492,8 +1713,8 @@ const uiBridge = {
 	showToast,
 	showError: showErrorPopup,
 	setStartingMatch(starting) {
-		if (brOnline.role === "host") {
-			startMatchBtn.disabled = Boolean(starting) || !(brOnline.remoteHelloReceived && brOnline.remoteRoomReady);
+		if (brOnline.isHost) {
+			startMatchBtn.disabled = Boolean(starting) || !brOnline.canStartMatch;
 			startMatchBtn.textContent = starting ? "Starting..." : "Start Match";
 		}
 	},
@@ -1523,29 +1744,45 @@ const uiBridge = {
 			updateRoomScreen(state);
 		}
 	},
-	updateRoomPings(hostRttMs, guestRttMs) {
-		if (viewRoom.hidden) return;
-		roomHostPing.textContent = `${hostRttMs || 0} ms`;
-		if (!roomGuestPing.hidden) roomGuestPing.textContent = `${guestRttMs || 0} ms`;
+	updateRoomPings(pings) {
+		if (viewRoom.hidden || !pings || typeof pings !== "object") return;
+		for (const el of viewRoom.querySelectorAll("[data-ping-id]")) {
+			const id = el.dataset.pingId;
+			if (id && pings[id] !== undefined) {
+				el.textContent = `${pings[id] | 0} ms`;
+			}
+		}
 	},
-	enterMatch({ side, localName, myRttMs, oppRttMs, fps }) {
+	enterMatch({ side, isSpectator, localName, myRttMs, oppRttMs, leftRttMs, rightRttMs, fps }) {
 		authGate.hidden = true;
 		appShell.hidden = true;
 		closeMatchModals();
 		rematchBtn.disabled = false;
+		rematchBtn.hidden = Boolean(isSpectator);
 		rematchBtn.textContent = "Rematch (Swap Sides)";
 		gameoverStatus.textContent = "";
 
-		const sideLabel = side === "left" ? "Left (Red)" : "Right (Blue)";
-		hudRole.textContent = localName ? `${localName} · ${sideLabel}` : sideLabel;
-		hudRole.className = side === "left" ? "hud-pill team-left" : "hud-pill team-right";
-		hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
+		if (isSpectator || side === "spectator") {
+			hudRole.textContent = "Spectating";
+			hudRole.className = "hud-pill";
+			hudNet.textContent = `Left ${leftRttMs || 0} ms · Right ${rightRttMs || 0} ms · ${fps || 60} FPS`;
+			emoteBar.hidden = true;
+		} else {
+			const sideLabel = side === "left" ? "Left (Red)" : "Right (Blue)";
+			hudRole.textContent = localName ? `${localName} · ${sideLabel}` : sideLabel;
+			hudRole.className = side === "left" ? "hud-pill team-left" : "hud-pill team-right";
+			hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
+			emoteBar.hidden = false;
+		}
 
 		onlineHud.hidden = false;
-		emoteBar.hidden = false;
 	},
-	updateHud(myRttMs, oppRttMs, fps) {
-		hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
+	updateHud(myRttMs, oppRttMs, fps, isSpectator = false, leftRttMs = 0, rightRttMs = 0) {
+		if (isSpectator) {
+			hudNet.textContent = `Left ${leftRttMs || 0} ms · Right ${rightRttMs || 0} ms · ${fps || 60} FPS`;
+		} else {
+			hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
+		}
 	},
 	updateNameTags,
 	hideNameTags,
@@ -1554,7 +1791,9 @@ const uiBridge = {
 			if (pauseDialog.open) pauseDialog.close();
 			return;
 		}
-		if (remoteAway && !localAway) {
+		if (brOnline.isSpectator) {
+			pauseMessage.textContent = "A player left the tab. Paused until they return...";
+		} else if (remoteAway && !localAway) {
 			pauseMessage.textContent = "Opponent left the tab. Paused until they return...";
 		} else if (localAway && remoteAway) {
 			pauseMessage.textContent = "Both players away. Paused...";
@@ -1563,21 +1802,38 @@ const uiBridge = {
 		}
 		if (!pauseDialog.open) pauseDialog.showModal();
 	},
-	showGameOver({ winnerSide, mySide, p1Score, p2Score, leftName, rightName }) {
+	showGameOver({ winnerSide, winnerName, mySide, isSpectator, isHost, p1Score, p2Score, leftName, rightName }) {
 		onlineHud.hidden = true;
 		emoteBar.hidden = true;
 		hideNameTags();
 		if (pauseDialog.open) pauseDialog.close();
-		const youWon = winnerSide === mySide;
-		gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
 		gameoverScore.textContent = `${leftName} ${p2Score} — ${p1Score} ${rightName}`;
-		gameoverStatus.textContent = "Both players click Rematch to play again (0/2)";
-		rematchBtn.disabled = false;
-		rematchBtn.textContent = "Rematch (Swap Sides)";
-		if (!gameoverDialog.open) gameoverDialog.showModal();
-		rematchBtn.focus();
+
+		if (isSpectator || mySide === "spectator") {
+			const wName = winnerName || (winnerSide === "left" ? leftName : rightName);
+			gameoverTitle.textContent = `${wName} Wins`;
+			rematchBtn.hidden = true;
+			backRoomBtn.hidden = !isHost;
+			gameoverStatus.textContent = "Waiting for players...";
+			if (!gameoverDialog.open) gameoverDialog.showModal();
+			(isHost ? backRoomBtn : backLobbyBtn).focus();
+		} else {
+			const youWon = winnerSide === mySide;
+			gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
+			rematchBtn.hidden = false;
+			rematchBtn.disabled = false;
+			rematchBtn.textContent = "Rematch (Swap Sides)";
+			backRoomBtn.hidden = false;
+			gameoverStatus.textContent = "Both players click Rematch to play again (0/2)";
+			if (!gameoverDialog.open) gameoverDialog.showModal();
+			rematchBtn.focus();
+		}
 	},
-	updateRematchState(localReady, remoteReady, remoteName = "Opponent") {
+	updateRematchState(localReady, remoteReady, remoteName = "Opponent", isSpectator = false, readyCount = 0) {
+		if (isSpectator) {
+			gameoverStatus.textContent = readyCount >= 2 ? "2/2 ready · Swapping sides..." : `Players rematch ready (${readyCount}/2)`;
+			return;
+		}
 		if (localReady) {
 			rematchBtn.disabled = true;
 			rematchBtn.textContent = "Rematch Ready ✓";

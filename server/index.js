@@ -6,7 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 const { JsonStore, sanitizeNickname } = require("./db");
-const { GameRoom } = require("./room");
+const { GameRoom, MAX_SPECTATORS } = require("./room");
 const { MSG_PING, MSG_PONG, decodePingClientRtt } = require("./protocol");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -333,8 +333,8 @@ async function handleApiRequest(req, res, urlPath) {
 				if (set) {
 					for (const ctx of set) {
 						ctx.guestName = out.user.nickname;
-						if (ctx.attachedRoom && ctx.attachedRole) {
-							ctx.attachedRoom.updatePlayerMeta(ctx.attachedRole, buildPlayerMeta(ctx));
+						if (ctx.attachedRoom) {
+							ctx.attachedRoom.updateMemberMetaByWs(ctx.ws, buildPlayerMeta(ctx));
 						}
 					}
 				}
@@ -491,13 +491,11 @@ const wss = new WebSocketServer({
 
 function detachCtxFromRoom(ctx, notifyRoom = false, reason = "Left room.") {
 	const room = ctx.attachedRoom;
-	const role = ctx.attachedRole;
 	if (!room) return;
-	if (notifyRoom && role) {
-		room.handleDisconnect(role, reason);
-	}
 	ctx.attachedRoom = null;
-	ctx.attachedRole = null;
+	if (notifyRoom) {
+		room.handleDisconnect(ctx.ws, reason);
+	}
 	notifyFriendsOfUser(ctx.userId);
 	broadcastRoomsList();
 }
@@ -515,7 +513,6 @@ function createManagedRoom(pin) {
 			const targetCtx = socketToCtx.get(ws);
 			if (targetCtx) {
 				targetCtx.attachedRoom = null;
-				targetCtx.attachedRole = null;
 				notifyFriendsOfUser(targetCtx.userId);
 			}
 		},
@@ -530,23 +527,27 @@ function createManagedRoom(pin) {
 				rightScore: info.rightScore,
 				winnerUserId,
 				winnerSide: info.winnerSide,
-				winScore: info.winScore
+				winScore: info.winScore,
+				forfeit: Boolean(info.forfeit)
 			});
 
-			for (const [role, ws] of [["host", info.hostWs], ["guest", info.guestWs]]) {
-				const ctx = ws ? socketToCtx.get(ws) : null;
-				if (!ctx || !ctx.userId) continue;
-				const updated = db.getPublicUser(ctx.userId);
-				if (updated) {
-					room.updatePlayerMeta(role, {
-						wins: updated.wins,
-						losses: updated.losses,
-						tier: updated.tier,
-						name: updated.nickname
-					});
-					sendWsJson(ws, { type: "profile-update", user: updated });
-					notifyFriendsOfUser(ctx.userId);
+			const uids = new Set([info.leftUserId, info.rightUserId].filter(Boolean));
+			for (const uid of uids) {
+				const updated = db.getPublicUser(uid);
+				if (!updated) continue;
+				room.syncUserMeta(uid, {
+					wins: updated.wins,
+					losses: updated.losses,
+					tier: updated.tier,
+					name: updated.nickname
+				});
+				const set = onlineUsers.get(uid);
+				if (set) {
+					for (const targetCtx of set) {
+						sendWsJson(targetCtx.ws, { type: "profile-update", user: updated });
+					}
 				}
+				notifyFriendsOfUser(uid);
 			}
 		}
 	});
@@ -569,7 +570,6 @@ wss.on("connection", (ws, req) => {
 		flag: "🌐",
 		rttMs: 0,
 		attachedRoom: null,
-		attachedRole: null,
 		pongBuf: Buffer.allocUnsafe(6)
 	};
 	clients.add(ctx);
@@ -583,8 +583,8 @@ wss.on("connection", (ws, req) => {
 				if (clientRtt !== null && clientRtt < 9999) {
 					ctx.rttMs = clientRtt;
 				}
-				if (ctx.attachedRoom && ctx.attachedRole) {
-					ctx.attachedRoom.handleBinaryMessage(ctx.attachedRole, buf);
+				if (ctx.attachedRoom) {
+					ctx.attachedRoom.handleBinaryMessage(ws, buf);
 				} else if (ws.readyState === 1) {
 					ctx.pongBuf.writeUInt8(MSG_PONG, 0);
 					ctx.pongBuf.writeUInt8(0, 1);
@@ -593,8 +593,8 @@ wss.on("connection", (ws, req) => {
 				}
 				return;
 			}
-			if (ctx.attachedRoom && ctx.attachedRole) {
-				ctx.attachedRoom.handleBinaryMessage(ctx.attachedRole, buf);
+			if (ctx.attachedRoom) {
+				ctx.attachedRoom.handleBinaryMessage(ws, buf);
 			}
 			return;
 		}
@@ -647,8 +647,13 @@ wss.on("connection", (ws, req) => {
 				ctx.guestName = sanitizeNickname(msg.guestName, "Player");
 			}
 			if (ctx.userId) addOnlineUser(ctx.userId, ctx);
-			if (ctx.attachedRoom && ctx.attachedRole) {
-				ctx.attachedRoom.updatePlayerMeta(ctx.attachedRole, buildPlayerMeta(ctx));
+			if (ctx.attachedRoom) {
+				if (ctx.userId && ctx.attachedRoom.hasUserId(ctx.userId, ws)) {
+					detachCtxFromRoom(ctx, true, "Duplicate account in room.");
+					sendWsJson(ws, { type: "kicked", reason: "You are already in this room on another device." });
+				} else {
+					ctx.attachedRoom.updateMemberMetaByWs(ws, buildPlayerMeta(ctx));
+				}
 			}
 			sendWsJson(ws, {
 				type: "welcome",
@@ -687,7 +692,6 @@ wss.on("connection", (ws, req) => {
 			const room = createManagedRoom(pin);
 			rooms.set(pin, room);
 			ctx.attachedRoom = room;
-			ctx.attachedRole = "host";
 			if (msg.name) ctx.guestName = sanitizeNickname(msg.name, ctx.guestName);
 			room.attachHost(ws, buildPlayerMeta(ctx, msg.name));
 			notifyFriendsOfUser(ctx.userId);
@@ -705,18 +709,57 @@ wss.on("connection", (ws, req) => {
 				});
 				return;
 			}
-			if (room.guestWs) {
+			if (ctx.userId && room.hasUserId(ctx.userId, ctx.attachedRoom === room ? ws : null)) {
 				sendWsJson(ws, {
 					type: "error",
-					message: "Room already has 2 players."
+					message: "You are already in this room on another device."
 				});
 				return;
 			}
 			if (ctx.attachedRoom) detachCtxFromRoom(ctx, true);
-			ctx.attachedRoom = room;
-			ctx.attachedRole = "guest";
 			if (msg.name) ctx.guestName = sanitizeNickname(msg.name, ctx.guestName);
-			room.attachGuest(ws, buildPlayerMeta(ctx, msg.name));
+			const res = room.attachMember(ws, buildPlayerMeta(ctx, msg.name), "auto");
+			if (!res.ok) {
+				sendWsJson(ws, {
+					type: "error",
+					message: res.error || "Could not join room."
+				});
+				return;
+			}
+			ctx.attachedRoom = room;
+			notifyFriendsOfUser(ctx.userId);
+			broadcastRoomsList();
+			return;
+		}
+
+		if (msg.type === "spectate-room") {
+			const pin = String(msg.pin || "").trim();
+			const room = rooms.get(pin);
+			if (!room || room.closed) {
+				sendWsJson(ws, {
+					type: "error",
+					message: `Room ${pin} not found.`
+				});
+				return;
+			}
+			if (ctx.userId && room.hasUserId(ctx.userId, ctx.attachedRoom === room ? ws : null)) {
+				sendWsJson(ws, {
+					type: "error",
+					message: "You are already in this room on another device."
+				});
+				return;
+			}
+			if (ctx.attachedRoom) detachCtxFromRoom(ctx, true);
+			if (msg.name) ctx.guestName = sanitizeNickname(msg.name, ctx.guestName);
+			const res = room.attachMember(ws, buildPlayerMeta(ctx, msg.name), "spectate");
+			if (!res.ok) {
+				sendWsJson(ws, {
+					type: "error",
+					message: res.error || "Could not spectate room."
+				});
+				return;
+			}
+			ctx.attachedRoom = room;
 			notifyFriendsOfUser(ctx.userId);
 			broadcastRoomsList();
 			return;
@@ -767,8 +810,12 @@ wss.on("connection", (ws, req) => {
 				return;
 			}
 			const room = ctx.attachedRoom;
-			if (!room || room.closed || room.guestWs) {
-				sendWsJson(ws, { type: "notice", message: "Open a room with an empty slot to invite." });
+			if (!room || room.closed || (room.getPlayerCount() >= 2 && room.getSpectators().length >= MAX_SPECTATORS)) {
+				sendWsJson(ws, { type: "notice", message: "Room is full." });
+				return;
+			}
+			if (targetUserId === ctx.userId || room.hasUserId(targetUserId)) {
+				sendWsJson(ws, { type: "notice", message: "Player is already in this room." });
 				return;
 			}
 			const targetSet = onlineUsers.get(targetUserId);
@@ -798,8 +845,8 @@ wss.on("connection", (ws, req) => {
 			return;
 		}
 
-		if (ctx.attachedRoom && ctx.attachedRole) {
-			await ctx.attachedRoom.handleJsonMessage(ctx.attachedRole, msg);
+		if (ctx.attachedRoom) {
+			await ctx.attachedRoom.handleJsonMessage(ws, msg);
 		}
 	});
 
@@ -808,7 +855,7 @@ wss.on("connection", (ws, req) => {
 		for (const r of rooms.values()) {
 			r.cancelJoinRequestBySocket(ws);
 		}
-		if (ctx.attachedRoom && ctx.attachedRole) {
+		if (ctx.attachedRoom) {
 			detachCtxFromRoom(ctx, true, reason);
 		}
 		if (ctx.userId) {

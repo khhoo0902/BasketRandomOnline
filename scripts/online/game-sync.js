@@ -456,7 +456,6 @@ class BasketRandomOnline {
 			}
 		};
 		this.peer.onConnected = () => {
-			this.phase = "room";
 			this._startInputKeepalive();
 		};
 		this.peer.onFastMessage = (msgType, dv) => {

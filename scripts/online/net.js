@@ -112,7 +112,6 @@ export class OnlinePeer {
 			}
 			if (this.pingTimer) clearInterval(this.pingTimer);
 			this.pingTimer = setInterval(() => this.sendPing(), 1000);
-			this.sendPing();
 
 			if (role === "host") {
 				this._sendJson({ type: "create-room", name: playerName });
@@ -147,11 +146,13 @@ export class OnlinePeer {
 				this.pin = String(msg.pin || "");
 				this._emitStatus("Waiting for opponent to enter PIN...");
 				this.onPinAssigned?.(this.pin);
+				this.sendPing();
 				return;
 			}
 
 			if (msg.type === "room-state" && !this.paired && msg.remoteJoined) {
 				this.paired = true;
+				this.sendPing();
 				this.onConnected?.();
 			}
 

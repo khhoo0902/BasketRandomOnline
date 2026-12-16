@@ -219,8 +219,90 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 	const assets = getAssets(rootDir);
 
 	let activeCallbacks = initialCallbacks && typeof initialCallbacks === "object" ? initialCallbacks : {};
-	let rightJump = false;
-	let leftJump = false;
+	const ctrl = {
+		rightFront: false,
+		rightBack: false,
+		leftFront: false,
+		leftBack: false
+	};
+	const prevCtrl = {
+		rightFront: false,
+		rightBack: false,
+		leftFront: false,
+		leftBack: false
+	};
+	const teamMode = {
+		rightIndependent: false,
+		leftIndependent: false
+	};
+	const controlGroups = { p1: null, p2: null, p3: null, p4: null };
+
+	function createEmptyTeamStats() {
+		return {
+			longGoals: 0,
+			shortGoals: 0,
+			rebounds: 0,
+			assists: 0,
+			steals: 0,
+			turnovers: 0
+		};
+	}
+
+	const matchStats = {
+		left: createEmptyTeamStats(),
+		right: createEmptyTeamStats()
+	};
+	const roundTracker = {
+		prevP1Score: 0,
+		prevP2Score: 0,
+		curWho: -1,
+		curHeldTicks: 0,
+		lastEstablishedWho: -1,
+		lastEstablishedSide: null,
+		assistEligibleSide: null,
+		releaseX: null,
+		releaseSide: null,
+		rimHitActive: false,
+		stealCooldownTicks: 0,
+		goalRecorded: false,
+		oobRecorded: false
+	};
+
+	function resetRoundTracker(resetMatchTotals) {
+		if (resetMatchTotals) {
+			matchStats.left = createEmptyTeamStats();
+			matchStats.right = createEmptyTeamStats();
+			roundTracker.prevP1Score = 0;
+			roundTracker.prevP2Score = 0;
+		}
+		roundTracker.curWho = -1;
+		roundTracker.curHeldTicks = 0;
+		roundTracker.lastEstablishedWho = -1;
+		roundTracker.lastEstablishedSide = null;
+		roundTracker.assistEligibleSide = null;
+		roundTracker.releaseX = null;
+		roundTracker.releaseSide = null;
+		roundTracker.rimHitActive = false;
+		roundTracker.stealCooldownTicks = 0;
+		roundTracker.goalRecorded = false;
+		roundTracker.oobRecorded = false;
+	}
+
+	function whoToSide(who) {
+		if (who === 0 || who === 2) return "right";
+		if (who === 3 || who === 4) return "left";
+		return null;
+	}
+
+	function getActiveBall() {
+		let ball = cachedRefs.ball;
+		if (!isInstAlive(ball)) {
+			ball = publicRuntime?.objects?.balls?.getFirstInstance?.() || null;
+			cachedRefs.ball = ball;
+		}
+		return ball;
+	}
+
 	let pendingSeed = (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0;
 	let ballZMode = 5;
 	let soundBitsThisTick = 0;
@@ -476,8 +558,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		shouldBlockTimescaleChange: () => false,
 		shouldSkipRafTick: () => false,
 		overrideKeyDown: (which) => {
-			if (which === 38 || which === "ArrowUp") return rightJump;
-			if (which === 87 || which === "KeyW") return leftJump;
+			if (which === 38 || which === "ArrowUp") return ctrl.rightFront || ctrl.rightBack;
+			if (which === 87 || which === "KeyW") return ctrl.leftFront || ctrl.leftBack;
 			return false;
 		},
 		overrideTouchObject: () => false,
@@ -607,6 +689,51 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 	internalRuntime = rt;
 	publicRuntime = rt.GetIRuntime();
 
+	// Wrap Control P1..P4 groups to allow independent 4-character control (1v1 / 1v2 / 2v2)
+	try {
+		const esm = rt.GetEventSheetManager?.();
+		const wrapControlGroup = (groupName, sideKey, getPressed, teammateWho) => {
+			const grp = esm?.GetEventGroupByName?.(groupName);
+			if (!grp || grp._brWrapped) return null;
+			const origRun = grp.Run.bind(grp);
+			grp._brWrapped = true;
+			grp.Run = (frame) => {
+				const gv = publicRuntime?.globalVars;
+				if (!gv) return origRun(frame);
+				const prevVal = gv[sideKey];
+				const pressed = getPressed() ? 1 : 0;
+				gv[sideKey] = pressed;
+
+				let swappedBall = null;
+				let savedWho = 0;
+				const independent = sideKey === "P1Control" ? teamMode.rightIndependent : teamMode.leftIndependent;
+				if (independent) {
+					const b = getActiveBall();
+					if (b && b.instVars && b.instVars.who === teammateWho) {
+						swappedBall = b;
+						savedWho = teammateWho;
+						b.instVars.who = -2;
+					}
+				}
+				try {
+					return origRun(frame);
+				} finally {
+					if (swappedBall && swappedBall.instVars && swappedBall.instVars.who === -2) {
+						swappedBall.instVars.who = savedWho;
+					}
+					gv[sideKey] = prevVal;
+				}
+			};
+			return grp;
+		};
+		controlGroups.p1 = wrapControlGroup("Control P1", "P1Control", () => ctrl.rightFront, 2);
+		controlGroups.p2 = wrapControlGroup("Control P2", "P1Control", () => ctrl.rightBack, 0);
+		controlGroups.p3 = wrapControlGroup("Control P3", "P2Control", () => ctrl.leftFront, 4);
+		controlGroups.p4 = wrapControlGroup("Control P4", "P2Control", () => ctrl.leftBack, 3);
+	} catch (err) {
+		console.warn("[Headless] Failed to wrap control groups:", err.message);
+	}
+
 	// Silence Construct 3 Audio plugin DOM calls cleanly (onAudioPlay still captures all sounds)
 	try {
 		const audioOc = rt.GetObjectClassByName("Audio");
@@ -658,8 +785,17 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		parkForPool() {
 			if (destroyed) return;
 			activeCallbacks = {};
-			rightJump = false;
-			leftJump = false;
+			ctrl.rightFront = false;
+			ctrl.rightBack = false;
+			ctrl.leftFront = false;
+			ctrl.leftBack = false;
+			prevCtrl.rightFront = false;
+			prevCtrl.rightBack = false;
+			prevCtrl.leftFront = false;
+			prevCtrl.leftBack = false;
+			teamMode.rightIndependent = false;
+			teamMode.leftIndependent = false;
+			resetRoundTracker(true);
 			activeRoundConfig = null;
 			soundBitsThisTick = 0;
 			invalidateCachedRefs();
@@ -678,7 +814,11 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 			if (resetScores) {
 				gv.p1Score = 0;
 				gv.p2Score = 0;
+			} else {
+				roundTracker.prevP1Score = (gv.p1Score | 0) || 0;
+				roundTracker.prevP2Score = (gv.p2Score | 0) || 0;
 			}
+			resetRoundTracker(Boolean(resetScores));
 			gv.goal = 0;
 			gv.P1Control = 0;
 			gv.P2Control = 0;
@@ -701,16 +841,37 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 			}
 		},
 
-		setInputs(rightPressed, leftPressed) {
-			rightJump = !!rightPressed;
-			leftJump = !!leftPressed;
+		setInputs(rightFrontOrBoth, rightBackOrLeft, leftFront, leftBack, modeOpts = null) {
+			if (arguments.length <= 2) {
+				const r = !!rightFrontOrBoth;
+				const l = !!rightBackOrLeft;
+				ctrl.rightFront = r;
+				ctrl.rightBack = r;
+				ctrl.leftFront = l;
+				ctrl.leftBack = l;
+				teamMode.rightIndependent = false;
+				teamMode.leftIndependent = false;
+			} else {
+				ctrl.rightFront = !!rightFrontOrBoth;
+				ctrl.rightBack = !!rightBackOrLeft;
+				ctrl.leftFront = !!leftFront;
+				ctrl.leftBack = !!leftBack;
+				teamMode.rightIndependent = Boolean(modeOpts?.rightIndependent);
+				teamMode.leftIndependent = Boolean(modeOpts?.leftIndependent);
+			}
 		},
 
 		setPaused(paused) {
 			if (destroyed || !publicRuntime) return;
 			if (paused) {
-				rightJump = false;
-				leftJump = false;
+				ctrl.rightFront = false;
+				ctrl.rightBack = false;
+				ctrl.leftFront = false;
+				ctrl.leftBack = false;
+				prevCtrl.rightFront = false;
+				prevCtrl.rightBack = false;
+				prevCtrl.leftFront = false;
+				prevCtrl.leftBack = false;
 				publicRuntime.timeScale = 0;
 			} else if (publicRuntime.timeScale === 0) {
 				publicRuntime.timeScale = 1;
@@ -740,10 +901,135 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					internalSimTimeMs += 1000 / 60;
 				}
 				await rt.Tick(internalSimTimeMs, false, "skip-render");
+
+				// Ensure independent jumpers trigger press/jump sounds when teammate held control first
+				if (gv.goal === 0 && gv.pause === 0 && roundTicksElapsed >= 2) {
+					const keys = ["rightFront", "rightBack", "leftFront", "leftBack"];
+					for (let i = 0; i < 4; i++) {
+						const k = keys[i];
+						const isInd = i < 2 ? teamMode.rightIndependent : teamMode.leftIndependent;
+						if (ctrl[k] && !prevCtrl[k] && isInd) {
+							soundBitsThisTick |= 2; // press
+							let inst = cachedRefs.parts[i];
+							if (!isInstAlive(inst)) {
+								inst = publicRuntime.objects?.[PART_NAMES[i]]?.getFirstInstance?.() || null;
+								cachedRefs.parts[i] = inst;
+							}
+							if (inst && inst.y >= 122) {
+								soundBitsThisTick |= 1; // jump
+							}
+						}
+						prevCtrl[k] = ctrl[k];
+					}
+
+					// Update 1v1 stat tracker
+					const ball = getActiveBall();
+					const who = ball?.instVars ? ball.instVars.who : -1;
+					const bx = ball ? ball.x : 145;
+					const by = ball ? ball.y : 95;
+					if (roundTracker.stealCooldownTicks > 0) roundTracker.stealCooldownTicks--;
+
+					// Rim hit detection: bellsoc (256) or metal (8) near hoop height (y < 112)
+					if ((soundBitsThisTick & 256) || ((soundBitsThisTick & 8) && by < 112)) {
+						roundTracker.rimHitActive = true;
+					}
+
+					if (who === 0 || who === 2 || who === 3 || who === 4) {
+						const newSide = whoToSide(who);
+						if (who !== roundTracker.curWho) {
+							if (roundTracker.rimHitActive) {
+								matchStats[newSide].rebounds++;
+								roundTracker.rimHitActive = false;
+								roundTracker.assistEligibleSide = null;
+								roundTracker.lastEstablishedWho = who;
+								roundTracker.lastEstablishedSide = newSide;
+							} else if (
+								roundTracker.lastEstablishedSide &&
+								roundTracker.lastEstablishedSide !== newSide &&
+								roundTracker.stealCooldownTicks === 0
+							) {
+								matchStats[newSide].steals++;
+								matchStats[roundTracker.lastEstablishedSide].turnovers++;
+								roundTracker.stealCooldownTicks = 15;
+								roundTracker.assistEligibleSide = null;
+								roundTracker.lastEstablishedWho = who;
+								roundTracker.lastEstablishedSide = newSide;
+							} else if (
+								roundTracker.lastEstablishedSide === newSide &&
+								roundTracker.lastEstablishedWho !== -1 &&
+								roundTracker.lastEstablishedWho !== who
+							) {
+								roundTracker.assistEligibleSide = newSide;
+								roundTracker.lastEstablishedWho = who;
+							}
+							roundTracker.curWho = who;
+							roundTracker.curHeldTicks = 1;
+							roundTracker.releaseX = bx;
+							roundTracker.releaseSide = newSide;
+						} else {
+							roundTracker.curHeldTicks++;
+							roundTracker.releaseX = bx;
+							roundTracker.releaseSide = newSide;
+							if (roundTracker.curHeldTicks >= 8) {
+								roundTracker.lastEstablishedWho = who;
+								roundTracker.lastEstablishedSide = newSide;
+							}
+						}
+					} else {
+						if (roundTracker.curWho >= 0) {
+							if (roundTracker.curHeldTicks >= 3) {
+								roundTracker.lastEstablishedWho = roundTracker.curWho;
+								roundTracker.lastEstablishedSide = whoToSide(roundTracker.curWho);
+							}
+							roundTracker.curWho = -1;
+							roundTracker.curHeldTicks = 0;
+						}
+					}
+				} else {
+					prevCtrl.rightFront = ctrl.rightFront;
+					prevCtrl.rightBack = ctrl.rightBack;
+					prevCtrl.leftFront = ctrl.leftFront;
+					prevCtrl.leftBack = ctrl.leftBack;
+				}
+
+				// Out-of-bounds turnover check runs even on the transition tick when gv.goal becomes 1
+				if ((soundBitsThisTick & 64) && !roundTracker.oobRecorded && !roundTracker.goalRecorded && roundTracker.lastEstablishedSide) {
+					roundTracker.oobRecorded = true;
+					matchStats[roundTracker.lastEstablishedSide].turnovers++;
+				}
+
+				// Goal stat tracking (p1Score = right side, p2Score = left side)
+				const p1Now = (gv.p1Score | 0) || 0;
+				const p2Now = (gv.p2Score | 0) || 0;
+				if (!roundTracker.goalRecorded && gv.goal >= 1 && (p1Now > roundTracker.prevP1Score || p2Now > roundTracker.prevP2Score)) {
+					roundTracker.goalRecorded = true;
+					const scoringSide = p1Now > roundTracker.prevP1Score ? "right" : "left";
+					roundTracker.prevP1Score = p1Now;
+					roundTracker.prevP2Score = p2Now;
+					const ball = getActiveBall();
+					const shotX = roundTracker.releaseSide === scoringSide && Number.isFinite(roundTracker.releaseX)
+						? roundTracker.releaseX
+						: (ball ? ball.x : 145);
+					const isLong = scoringSide === "left" ? shotX <= 145 : shotX >= 145;
+					if (isLong) matchStats[scoringSide].longGoals++;
+					else matchStats[scoringSide].shortGoals++;
+
+					if (roundTracker.assistEligibleSide === scoringSide) {
+						matchStats[scoringSide].assists++;
+					}
+				}
+
 				return true;
 			} finally {
 				ticking = false;
 			}
+		},
+
+		getMatchStats() {
+			return {
+				left: { ...matchStats.left },
+				right: { ...matchStats.right }
+			};
 		},
 
 		getRoundTicksElapsed() {

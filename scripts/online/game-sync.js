@@ -207,6 +207,55 @@ class ClientSoundPlayer {
 			}
 		}
 	}
+
+	_tone(freqStart, freqEnd, durationSec, type = "sine", gainPeak = 0.08, delaySec = 0) {
+		if (this.volume <= 0.001 || !this.ctx || this.ctx.state !== "running") return;
+		const t0 = this.ctx.currentTime + delaySec;
+		const osc = this.ctx.createOscillator();
+		const g = this.ctx.createGain();
+		osc.type = type;
+		osc.frequency.setValueAtTime(freqStart, t0);
+		if (freqEnd !== freqStart) {
+			osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + durationSec);
+		}
+		g.gain.setValueAtTime(0.0001, t0);
+		g.gain.linearRampToValueAtTime(gainPeak, t0 + 0.008);
+		g.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
+		osc.connect(g);
+		g.connect(this.masterGain || this.ctx.destination);
+		osc.start(t0);
+		osc.stop(t0 + durationSec + 0.01);
+	}
+
+	playUi(kind = "click") {
+		this.unlock();
+		if (this.volume <= 0.001 || !this.ctx || this.ctx.state !== "running") return;
+		if (kind === "click") {
+			this._tone(540, 420, 0.045, "sine", 0.06);
+		} else if (kind === "tab") {
+			this._tone(440, 580, 0.055, "sine", 0.05);
+		} else if (kind === "toggle") {
+			this._tone(640, 760, 0.045, "triangle", 0.055);
+		} else if (kind === "open") {
+			this._tone(380, 540, 0.075, "sine", 0.055);
+		} else if (kind === "ready") {
+			this._tone(523.25, 523.25, 0.07, "triangle", 0.07, 0);
+			this._tone(783.99, 783.99, 0.11, "triangle", 0.075, 0.065);
+		} else if (kind === "notify") {
+			this._tone(659.25, 659.25, 0.08, "sine", 0.075, 0);
+			this._tone(880, 880, 0.12, "sine", 0.08, 0.08);
+		} else if (kind === "error") {
+			this._tone(240, 175, 0.14, "sawtooth", 0.055);
+		} else if (kind === "win") {
+			this._tone(523.25, 523.25, 0.09, "triangle", 0.08, 0);
+			this._tone(659.25, 659.25, 0.09, "triangle", 0.08, 0.08);
+			this._tone(783.99, 783.99, 0.1, "triangle", 0.08, 0.16);
+			this._tone(1046.5, 1046.5, 0.22, "triangle", 0.09, 0.25);
+		} else if (kind === "lose") {
+			this._tone(392, 349.23, 0.12, "triangle", 0.075, 0);
+			this._tone(329.63, 261.63, 0.22, "triangle", 0.075, 0.13);
+		}
+	}
 }
 
 class BasketRandomOnline {
@@ -235,9 +284,13 @@ class BasketRandomOnline {
 		this.isHost = false;
 		this.myMemberId = "";
 		this.mySeat = "play"; // "play" | "spectate"
-		this.mySlot = -1;
+		this.mySeatKey = null; // "redFront" | "redBack" | "blueFront" | "blueBack" | null
 		this.isSpectator = false;
-		this.players = [null, null];
+		this.ranked = false;
+		this.matchFormat = "1v1";
+		this.maxPlayers = 4;
+		this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
+		this.players = [];
 		this.spectators = [];
 		this.maxSpectators = 6;
 		this.canStartMatch = false;
@@ -245,6 +298,8 @@ class BasketRandomOnline {
 		this.guestMeta = null;
 		this.hostSide = "right";
 		this.mySide = "right"; // "left" | "right" | "spectator"
+		this.yourCharIndices = [];
+		this.charNames = ["Right", "Right", "Left", "Left"];
 		this.leftName = "Left";
 		this.rightName = "Right";
 		this.leftRttMs = 0;
@@ -262,6 +317,8 @@ class BasketRandomOnline {
 		this.remoteHelloReceived = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.rematchReadyCount = 0;
+		this.rematchTotalCount = 2;
 		this.myRttMs = 0;
 		this.oppRttMs = 0;
 
@@ -273,8 +330,8 @@ class BasketRandomOnline {
 		// Auto-fullscreen intent
 		this.wantAutoFullscreen = false;
 
-		// Emotes above character heads
-		this.activeEmotes = { left: null, right: null };
+		// Emotes above character heads (indexed 0..3 matching parts 0..3)
+		this.activeEmotes = [null, null, null, null];
 
 		// Display FPS tracking (uncapped during playing)
 		this.lastStepMs = 0;
@@ -333,10 +390,12 @@ class BasketRandomOnline {
 			lowestNet: null
 		};
 		this._nameTagCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
+		this._emoteCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
 		this._nameTagPayload = {
 			coords: this._nameTagCoords,
-			leftName: "",
-			rightName: "",
+			emoteCoords: this._emoteCoords,
+			charNames: this.charNames,
+			yourCharIndices: this.yourCharIndices,
 			mySide: "",
 			emotes: this.activeEmotes
 		};
@@ -389,20 +448,33 @@ class BasketRandomOnline {
 		this.ui?.setVolumeUI?.(this.masterVolume);
 	}
 
+	playUiSound(kind) {
+		this.soundPlayer?.playUi?.(kind);
+	}
+
 	_syncC3Volume() {
 		try {
 			const ir = self.__c3InternalRuntime;
 			const audioOc = ir?.GetObjectClassByName?.("Audio");
 			const audioSdk = audioOc?.GetSingleGlobalInstance?.()?.GetSdkInstance?.();
 			if (!audioSdk) return;
-			if (this.masterVolume <= 0.001) {
-				audioSdk.SetSilent?.(0); // 0 = silent in C3 SetSilent action? Let's check: line 52051 s = s === 0
-			} else {
-				audioSdk.SetSilent?.(1);
-				const db = 20 * Math.log10(this.masterVolume);
-				audioSdk.SetMasterVolume?.(Math.max(-60, db));
-			}
+			// Always mute C3's built-in Audio plugin during online play so ClientSoundPlayer
+			// (driven by server soundBits) is the single audio source (prevents double whistle).
+			audioSdk.SetSilent?.(0);
+			audioSdk._isSilent = true;
 		} catch (_) {}
+	}
+
+	isStandalonePwa() {
+		try {
+			return Boolean(
+				window.matchMedia?.("(display-mode: fullscreen)")?.matches ||
+				window.matchMedia?.("(display-mode: standalone)")?.matches ||
+				navigator.standalone === true
+			);
+		} catch (_) {
+			return false;
+		}
 	}
 
 	tryEnterFullscreen() {
@@ -422,14 +494,17 @@ class BasketRandomOnline {
 	toggleFullscreen() {
 		try {
 			if (document.fullscreenElement || document.webkitFullscreenElement) {
-				this.exitFullscreen();
+				this.exitFullscreen(true);
 			} else {
 				this.tryEnterFullscreen();
 			}
 		} catch (_) {}
 	}
 
-	exitFullscreen() {
+	exitFullscreen(force = false) {
+		if (!force && this.isStandalonePwa()) {
+			return;
+		}
 		try {
 			if (document.fullscreenElement || document.webkitFullscreenElement) {
 				const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
@@ -599,6 +674,12 @@ class BasketRandomOnline {
 		return apiRequest("/api/history", { token: this.authToken });
 	}
 
+	async fetchUserProfile(userId) {
+		return apiRequest(`/api/users/${encodeURIComponent(userId)}/profile`, {
+			token: this.authToken
+		});
+	}
+
 	async fetchFriends() {
 		if (!this.authToken) return { ok: false, error: "Sign in required." };
 		const res = await apiRequest("/api/friends", { token: this.authToken });
@@ -687,6 +768,11 @@ class BasketRandomOnline {
 		this.peer.setSeat(seat);
 	}
 
+	setRanked(ranked) {
+		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
+		this.peer.setRanked(ranked);
+	}
+
 	kickMember(memberId) {
 		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
 		this.peer.kickMember(memberId);
@@ -737,9 +823,12 @@ class BasketRandomOnline {
 		this.isHost = false;
 		this.myMemberId = "";
 		this.mySeat = "play";
-		this.mySlot = -1;
+		this.mySeatKey = null;
 		this.isSpectator = false;
-		this.players = [null, null];
+		this.ranked = false;
+		this.matchFormat = "1v1";
+		this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
+		this.players = [];
 		this.spectators = [];
 		this.canStartMatch = false;
 		this.pin = "";
@@ -748,8 +837,7 @@ class BasketRandomOnline {
 		this.phase = "lobby";
 		this.localAway = false;
 		this.remoteAway = false;
-		this.activeEmotes.left = null;
-		this.activeEmotes.right = null;
+		this.activeEmotes.fill(null);
 		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
 		this._applyLobbyPause();
@@ -761,11 +849,14 @@ class BasketRandomOnline {
 			isHost: this.isHost,
 			myId: this.myMemberId,
 			mySeat: this.mySeat,
-			mySlot: this.mySlot,
+			mySeatKey: this.mySeatKey,
 			myReady: this.localRoomReady,
 			pin: this.pin,
 			phase: this.phase,
-			hostSide: this.hostSide,
+			ranked: this.ranked,
+			format: this.matchFormat,
+			maxPlayers: this.maxPlayers,
+			seats: this.seats,
 			players: this.players,
 			spectators: this.spectators,
 			maxSpectators: this.maxSpectators,
@@ -816,7 +907,7 @@ class BasketRandomOnline {
 		this.tryEnterFullscreen();
 		this.localRematchReady = true;
 		this.peer.sendReliable("rematch-vote", { ready: true });
-		this.ui?.updateRematchState?.(this.localRematchReady, this.remoteRematchReady, this.getRemoteName());
+		this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount + (this.rematchReadyCount === 0 ? 1 : 0), this.rematchTotalCount, this.isSpectator);
 	}
 
 	sendEmote(emoji) {
@@ -905,8 +996,7 @@ class BasketRandomOnline {
 		this.remoteRematchReady = false;
 		this.localAway = false;
 		this.remoteAway = false;
-		this.activeEmotes.left = null;
-		this.activeEmotes.right = null;
+		this.activeEmotes.fill(null);
 	}
 
 	_wirePeer() {
@@ -975,17 +1065,21 @@ class BasketRandomOnline {
 			this.role = msg.yourRole || (this.isHost ? "host" : (msg.yourSeat === "spectate" ? "spectator" : "guest"));
 			this.myMemberId = msg.yourId || "";
 			this.mySeat = msg.yourSeat || "play";
-			this.mySlot = typeof msg.yourSlot === "number" ? msg.yourSlot : -1;
+			this.mySeatKey = msg.yourSeatKey || null;
 			this.isSpectator = this.mySeat === "spectate";
 			this.localRoomReady = Boolean(msg.yourReady);
 			this.pin = msg.pin || this.pin;
-			this.players = Array.isArray(msg.players) ? msg.players : [null, null];
+			this.ranked = Boolean(msg.ranked);
+			this.matchFormat = msg.format || null;
+			this.maxPlayers = msg.maxPlayers || (this.ranked ? 2 : 4);
+			this.seats = msg.seats || { redFront: null, redBack: null, blueFront: null, blueBack: null };
+			this.players = [this.seats.redFront, this.seats.redBack, this.seats.blueFront, this.seats.blueBack].filter(Boolean);
 			this.spectators = Array.isArray(msg.spectators) ? msg.spectators : [];
 			this.maxSpectators = msg.maxSpectators || 6;
 			this.canStartMatch = Boolean(msg.canStart);
 			this.hostMeta = this.players.find((p) => p?.isHost) || this.players[0] || null;
 			this.guestMeta = this.players.find((p) => p && p !== this.hostMeta) || null;
-			this.remoteHelloReceived = Boolean(this.players[0] && this.players[1]);
+			this.remoteHelloReceived = Boolean(this.matchFormat);
 			this.remoteRoomReady = this.canStartMatch;
 			if (msg.settings) this.roomSettings = msg.settings;
 			this.winScore = this.roomSettings?.winScore || 5;
@@ -1126,11 +1220,16 @@ class BasketRandomOnline {
 
 		this.peer.onEmote = (msg) => {
 			if (this.phase !== "playing") return;
-			const side = msg.side === "left" ? "left" : "right";
-			this.activeEmotes[side] = {
-				emoji: String(msg.emoji || ""),
-				expiresAt: performance.now() + 2200
-			};
+			const expiresAt = performance.now() + 2200;
+			const emoji = String(msg.emoji || "");
+			const indices = Array.isArray(msg.charIndices) && msg.charIndices.length
+				? msg.charIndices
+				: (msg.side === "left" ? [2] : [0]);
+			for (const idx of indices) {
+				if (idx >= 0 && idx < 4) {
+					this.activeEmotes[idx] = { emoji, expiresAt };
+				}
+			}
 		};
 
 		this.peer.onFastMessage = (msgType, dv) => {
@@ -1154,12 +1253,13 @@ class BasketRandomOnline {
 				if (msg.reason) this.ui?.showToast?.(msg.reason, "info");
 			} else if (msg.type === "rematch-state") {
 				if (this.phase !== "gameover") return;
+				const readyIds = Array.isArray(msg.readyIds) ? msg.readyIds : [];
 				if (!this.isSpectator) {
-					const mySlotIs0 = this.mySlot === 0;
-					this.localRematchReady = Boolean(mySlotIs0 ? msg.p0Ready : msg.p1Ready);
-					this.remoteRematchReady = Boolean(mySlotIs0 ? msg.p1Ready : msg.p0Ready);
+					this.localRematchReady = readyIds.includes(this.myMemberId);
 				}
-				this.ui?.updateRematchState?.(this.localRematchReady, this.remoteRematchReady, this.getRemoteName(), this.isSpectator, msg.readyCount | 0);
+				this.rematchReadyCount = msg.readyCount | 0;
+				this.rematchTotalCount = msg.totalCount || Math.max(2, this.players.length);
+				this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount, this.rematchTotalCount, this.isSpectator);
 			} else if (msg.type === "round-start") {
 				this._onServerRoundStart(msg);
 			} else if (msg.type === "goal-scored") {
@@ -1167,15 +1267,15 @@ class BasketRandomOnline {
 			} else if (msg.type === "match-over") {
 				this._onMatchOver(msg);
 			} else if (msg.type === "tab-pause") {
-				const p0Away = Boolean(msg.p0Away ?? msg.hostAway);
-				const p1Away = Boolean(msg.p1Away ?? msg.guestAway);
+				const paused = Boolean(msg.paused ?? (msg.p0Away || msg.p1Away));
+				const awayNames = Array.isArray(msg.awayNames) ? msg.awayNames : [];
 				if (this.isSpectator) {
 					this.localAway = false;
-					this.remoteAway = p0Away || p1Away;
+					this.remoteAway = paused;
 				} else {
-					const myIs0 = this.mySlot === 0;
-					this.localAway = myIs0 ? p0Away : p1Away;
-					this.remoteAway = myIs0 ? p1Away : p0Away;
+					const meAway = awayNames.includes(this.localName);
+					this.localAway = meAway && paused;
+					this.remoteAway = paused && !this.localAway;
 				}
 				this._updateTabPauseState();
 			} else if (msg.type === "opponent-left") {
@@ -1184,8 +1284,10 @@ class BasketRandomOnline {
 				this.role = null;
 				this.isHost = false;
 				this.mySeat = "play";
+				this.mySeatKey = null;
 				this.isSpectator = false;
-				this.players = [null, null];
+				this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
+				this.players = [];
 				this.spectators = [];
 				this.pin = "";
 				this.hostMeta = null;
@@ -1215,7 +1317,9 @@ class BasketRandomOnline {
 		this.ui?.setStartingMatch?.(false);
 		const gv = this.runtime.globalVars;
 		this.roundId = msg.roundId & 0xff;
-		this.hostSide = msg.hostSide === "left" ? "left" : "right";
+		this.ranked = Boolean(msg.ranked);
+		this.matchFormat = msg.format || "1v1";
+		this.yourCharIndices = Array.isArray(msg.yourCharIndices) ? msg.yourCharIndices : [];
 		if (msg.yourSeat === "spectate" || msg.yourSide === "spectator") {
 			this.mySeat = "spectate";
 			this.isSpectator = true;
@@ -1224,12 +1328,12 @@ class BasketRandomOnline {
 			this.mySeat = "play";
 			this.isSpectator = false;
 			this.mySide = msg.yourSide;
-		} else {
-			this.isSpectator = this.mySeat === "spectate";
-			this.mySide = this.isSpectator ? "spectator" : (this.mySlot === 0 ? this.hostSide : (this.hostSide === "left" ? "right" : "left"));
 		}
 		this.leftName = sanitizePlayerName(msg.leftName, "Left");
 		this.rightName = sanitizePlayerName(msg.rightName, "Right");
+		this.charNames = Array.isArray(msg.charNames) && msg.charNames.length === 4
+			? msg.charNames
+			: [this.rightName, this.rightName, this.leftName, this.leftName];
 		this.leftRttMs = msg.leftRttMs | 0;
 		this.rightRttMs = msg.rightRttMs | 0;
 		if (!this.isSpectator) {
@@ -1277,6 +1381,8 @@ class BasketRandomOnline {
 		this.ui?.enterMatch?.({
 			side: this.mySide,
 			isSpectator: this.isSpectator,
+			format: this.matchFormat,
+			ranked: this.ranked,
 			leftName: this.leftName,
 			rightName: this.rightName,
 			pin: this.pin,
@@ -1350,6 +1456,7 @@ class BasketRandomOnline {
 		this.waitingForLayoutStart = false;
 		this.roundTicksElapsed = 0;
 		this._cleanupOriginalUI(runtime);
+		this._syncC3Volume();
 		this._setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
 
 		if (this.phase === "playing") {
@@ -1407,16 +1514,20 @@ class BasketRandomOnline {
 		const refs = this._ensureCachedRefs(this.runtime);
 		const fallbackLayer = this.runtime.layout?.getLayer(0) || null;
 		const coords = this._nameTagCoords;
+		const emoteCoords = this._emoteCoords;
 		for (let i = 0; i < 4; i++) {
-			const inst = isInstAlive(refs.parts[4 + i]) ? refs.parts[4 + i] : (isInstAlive(refs.parts[i]) ? refs.parts[i] : null);
-			const layer = inst?.layer || fallbackLayer;
+			const bodyInst = isInstAlive(refs.parts[i]) ? refs.parts[i] : null;
+			const headInst = isInstAlive(refs.parts[4 + i]) ? refs.parts[4 + i] : bodyInst;
+			const layer = bodyInst?.layer || headInst?.layer || fallbackLayer;
 			const c = coords[i];
-			if (!inst || !layer || typeof layer.layerToCssPx !== "function") {
+			const ec = emoteCoords[i];
+			if (!bodyInst || !layer || typeof layer.layerToCssPx !== "function") {
 				c.valid = false;
+				ec.valid = false;
 				continue;
 			}
-			const bb = inst.getBoundingBox();
-			const [x, y] = layer.layerToCssPx((bb.left + bb.right) * 0.5, bb.top - 4);
+			const bb = bodyInst.getBoundingBox();
+			const [x, y] = layer.layerToCssPx((bb.left + bb.right) * 0.5, bb.bottom + 4);
 			if (Number.isFinite(x) && Number.isFinite(y)) {
 				c.x = x;
 				c.y = y;
@@ -1424,19 +1535,32 @@ class BasketRandomOnline {
 			} else {
 				c.valid = false;
 			}
+
+			if (headInst) {
+				const hbb = headInst.getBoundingBox();
+				const [ex, ey] = layer.layerToCssPx((hbb.left + hbb.right) * 0.5, hbb.top - 6);
+				if (Number.isFinite(ex) && Number.isFinite(ey)) {
+					ec.x = ex;
+					ec.y = ey;
+					ec.valid = true;
+				} else {
+					ec.valid = false;
+				}
+			} else {
+				ec.valid = false;
+			}
 		}
 
 		const now = performance.now();
-		if (this.activeEmotes.left && now > this.activeEmotes.left.expiresAt) {
-			this.activeEmotes.left = null;
-		}
-		if (this.activeEmotes.right && now > this.activeEmotes.right.expiresAt) {
-			this.activeEmotes.right = null;
+		for (let i = 0; i < 4; i++) {
+			if (this.activeEmotes[i] && now > this.activeEmotes[i].expiresAt) {
+				this.activeEmotes[i] = null;
+			}
 		}
 
 		const payload = this._nameTagPayload;
-		payload.leftName = this.leftName;
-		payload.rightName = this.rightName;
+		payload.charNames = this.charNames;
+		payload.yourCharIndices = this.yourCharIndices;
 		payload.mySide = this.mySide;
 		this.ui?.updateNameTags?.(payload);
 	}
@@ -1691,6 +1815,8 @@ class BasketRandomOnline {
 		this.remoteAway = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.rematchReadyCount = 0;
+		this.rematchTotalCount = Math.max(2, this.players.length);
 		this._clearAllInputs();
 		this.exitFullscreen();
 		this.ui?.setTabPause?.(false);
@@ -1704,14 +1830,20 @@ class BasketRandomOnline {
 			winnerSide: msg.winnerSide,
 			winnerName: msg.winnerName,
 			winnerRole: msg.winnerRole,
+			ranked: Boolean(msg.ranked),
+			format: msg.format || this.matchFormat,
 			mySide: this.mySide,
 			isSpectator: this.isSpectator,
 			isHost: this.isHost,
 			role: this.role,
+			myUserId: this.user?.id || null,
 			p1Score: msg.p1Score,
 			p2Score: msg.p2Score,
 			leftName: msg.leftName || this.leftName,
-			rightName: msg.rightName || this.rightName
+			rightName: msg.rightName || this.rightName,
+			stats: msg.stats || null,
+			eloResult: msg.eloResult || null,
+			rematchTotal: this.rematchTotalCount
 		});
 	}
 

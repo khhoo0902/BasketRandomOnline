@@ -6,7 +6,7 @@ const MATERIAL_ICONS = {
 	rooms: "M14 6v15H3v-2h2V3h9v1h5v15h2v2h-7v-2h3V6h-3zm-4 5v2h2v-2h-2z",
 	friends: "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z",
 	rankings: "M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94.63 1.5 1.98 2.63 3.61 2.96V19H7v2h10v-2h-4v-3.1c1.63-.33 2.98-1.46 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z",
-	history: "M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z",
+	person: "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z",
 	volume_up: "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z",
 	volume_down: "M18.5 12A4.5 4.5 0 0 0 16 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z",
 	volume_off: "M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z",
@@ -29,6 +29,19 @@ const TWEMOJI_HEX = {
 	"😭": "1f62d",
 	"😎": "1f60e"
 };
+
+const DEFAULT_ELO_TIERS = [
+	{ minElo: 0, name: "Rookie" },
+	{ minElo: 1000, name: "Iron" },
+	{ minElo: 1100, name: "Bronze" },
+	{ minElo: 1200, name: "Silver" },
+	{ minElo: 1300, name: "Gold" },
+	{ minElo: 1400, name: "Platinum" },
+	{ minElo: 1500, name: "Diamond" },
+	{ minElo: 1600, name: "Ascendant" },
+	{ minElo: 1700, name: "Immortal" },
+	{ minElo: 1800, name: "Master" }
+];
 
 const CHIP_CONFIGS = {
 	chars: [
@@ -61,6 +74,15 @@ const CHIP_CONFIGS = {
 		{ id: 2, label: "Large" }
 	]
 };
+
+const STAT_ROWS_CONFIG = [
+	{ key: "longGoals", label: "Long Goal (1.5×)" },
+	{ key: "shortGoals", label: "Short Goal (1.0×)" },
+	{ key: "assists", label: "Assist (0.75×)" },
+	{ key: "steals", label: "Steal (0.35×)" },
+	{ key: "rebounds", label: "Rebound (0.25×)" },
+	{ key: "turnovers", label: "Turnover (-0.35×)" }
+];
 
 function createSvgIcon(name, size = 20) {
 	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -153,13 +175,13 @@ const navButtons = {
 	play: document.getElementById("nav-play"),
 	friends: document.getElementById("nav-friends"),
 	rankings: document.getElementById("nav-rankings"),
-	history: document.getElementById("nav-history")
+	profile: document.getElementById("nav-profile")
 };
 const pages = {
 	play: document.getElementById("page-play"),
 	friends: document.getElementById("page-friends"),
 	rankings: document.getElementById("page-rankings"),
-	history: document.getElementById("page-history")
+	profile: document.getElementById("page-profile")
 };
 
 const gateThemeBtn = document.getElementById("gate-theme-btn");
@@ -206,12 +228,30 @@ const myRankNum = document.getElementById("my-rank-num");
 const myRankName = document.getElementById("my-rank-name");
 const myRankTier = document.getElementById("my-rank-tier");
 const myRankRecord = document.getElementById("my-rank-record");
-const myRankWr = document.getElementById("my-rank-wr");
+const myRankElo = document.getElementById("my-rank-elo");
 const rankProgressLabel = document.getElementById("rank-progress-label");
 const rankProgressPct = document.getElementById("rank-progress-pct");
 const rankTierProgress = document.getElementById("rank-tier-progress");
 const rankTiersGrid = document.getElementById("rank-tiers-grid");
 const rankingsListEl = document.getElementById("rankings-list");
+
+// My Profile Page Refs
+const myProfileNickname = document.getElementById("my-profile-nickname");
+const myProfileUsername = document.getElementById("my-profile-username");
+const myProfileTier = document.getElementById("my-profile-tier");
+const myProfileElo = document.getElementById("my-profile-elo");
+const myProfileWins = document.getElementById("my-profile-wins");
+const myProfileLosses = document.getElementById("my-profile-losses");
+const myProfileWinrate = document.getElementById("my-profile-winrate");
+const myStatLg = document.getElementById("my-stat-lg");
+const myStatSg = document.getElementById("my-stat-sg");
+const myStatAst = document.getElementById("my-stat-ast");
+const myStatStl = document.getElementById("my-stat-stl");
+const myStatReb = document.getElementById("my-stat-reb");
+const myStatTo = document.getElementById("my-stat-to");
+const profileNicknameForm = document.getElementById("profile-nickname-form");
+const profileNicknameInput = document.getElementById("profile-nickname-input");
+const logoutBtn = document.getElementById("logout-btn");
 const historyListEl = document.getElementById("history-list");
 
 // Room
@@ -222,10 +262,15 @@ const copyPinBtn = document.getElementById("copy-pin-btn");
 const copyLinkBtn = document.getElementById("copy-link-btn");
 const joinRequestsBar = document.getElementById("join-requests-bar");
 const joinRequestsList = document.getElementById("join-requests-list");
-const roomSlotEls = [
-	document.getElementById("room-slot-0"),
-	document.getElementById("room-slot-1")
-];
+const roomFormatBadge = document.getElementById("room-format-badge");
+const modeNogradeBtn = document.getElementById("mode-nograde-btn");
+const modeRankedBtn = document.getElementById("mode-ranked-btn");
+const roomSeatEls = {
+	redFront: document.getElementById("seat-redFront"),
+	redBack: document.getElementById("seat-redBack"),
+	blueFront: document.getElementById("seat-blueFront"),
+	blueBack: document.getElementById("seat-blueBack")
+};
 const spectatorsCountBadge = document.getElementById("spectators-count-badge");
 const switchSeatBtn = document.getElementById("switch-seat-btn");
 const roomSpectatorsList = document.getElementById("room-spectators-list");
@@ -265,8 +310,12 @@ const nameTagEls = [
 	document.getElementById("tag-p3"),
 	document.getElementById("tag-p4")
 ];
-const emoteLeftEl = document.getElementById("emote-left");
-const emoteRightEl = document.getElementById("emote-right");
+const headEmoteEls = [
+	document.getElementById("emote-p0"),
+	document.getElementById("emote-p1"),
+	document.getElementById("emote-p2"),
+	document.getElementById("emote-p3")
+];
 const lastTagTexts = ["", "", "", ""];
 const lastTagClasses = ["", "", "", ""];
 const lastTagPos = [
@@ -275,21 +324,36 @@ const lastTagPos = [
 	{ x: NaN, y: NaN },
 	{ x: NaN, y: NaN }
 ];
-let lastLeftEmote = "";
-let lastRightEmote = "";
+const lastHeadEmotes = ["", "", "", ""];
 
-// Modals
+// View Player Profile Modal
 const profileDialog = document.getElementById("profile-dialog");
 const profileCloseBtn = document.getElementById("profile-close-btn");
 const profileNicknameEl = document.getElementById("profile-nickname");
 const profileUsernameEl = document.getElementById("profile-username");
 const profileTierEl = document.getElementById("profile-tier");
-const profileWinsEl = document.getElementById("profile-wins");
-const profileLossesEl = document.getElementById("profile-losses");
+const profileEloEl = document.getElementById("profile-elo");
+const profileRankEl = document.getElementById("profile-rank");
+const profileRecordEl = document.getElementById("profile-record");
 const profileWinrateEl = document.getElementById("profile-winrate");
-const profileNicknameForm = document.getElementById("profile-nickname-form");
-const profileNicknameInput = document.getElementById("profile-nickname-input");
-const logoutBtn = document.getElementById("logout-btn");
+const vpStatLg = document.getElementById("vp-stat-lg");
+const vpStatSg = document.getElementById("vp-stat-sg");
+const vpStatAst = document.getElementById("vp-stat-ast");
+const vpStatStl = document.getElementById("vp-stat-stl");
+const vpStatReb = document.getElementById("vp-stat-reb");
+const vpStatTo = document.getElementById("vp-stat-to");
+const vpAddFriendBtn = document.getElementById("vp-add-friend-btn");
+const vpHistoryList = document.getElementById("vp-history-list");
+
+// Room Member Action Modal
+const memberActionDialog = document.getElementById("member-action-dialog");
+const memberActionCloseBtn = document.getElementById("member-action-close-btn");
+const maName = document.getElementById("ma-name");
+const maSub = document.getElementById("ma-sub");
+const maTier = document.getElementById("ma-tier");
+const maProfileBtn = document.getElementById("ma-profile-btn");
+const maFriendBtn = document.getElementById("ma-friend-btn");
+const maKickBtn = document.getElementById("ma-kick-btn");
 
 const inviteDialog = document.getElementById("invite-dialog");
 const inviteCloseBtn = document.getElementById("invite-close-btn");
@@ -300,8 +364,17 @@ const pauseMessage = document.getElementById("pause-message");
 const pauseLeaveBtn = document.getElementById("pause-leave-btn");
 
 const gameoverDialog = document.getElementById("gameover-dialog");
+const gameoverModeBadge = document.getElementById("gameover-mode-badge");
 const gameoverTitle = document.getElementById("gameover-title");
 const gameoverScore = document.getElementById("gameover-score");
+const gameoverEloCard = document.getElementById("gameover-elo-card");
+const gameoverEloTransition = document.getElementById("gameover-elo-transition");
+const gameoverEloDelta = document.getElementById("gameover-elo-delta");
+const gameoverEloTier = document.getElementById("gameover-elo-tier");
+const gameoverStatsWrap = document.getElementById("gameover-stats-wrap");
+const statsLeftName = document.getElementById("stats-left-name");
+const statsRightName = document.getElementById("stats-right-name");
+const gameoverStatsRows = document.getElementById("gameover-stats-rows");
 const gameoverStatus = document.getElementById("gameover-status");
 const rematchBtn = document.getElementById("rematch-btn");
 const backRoomBtn = document.getElementById("back-room-btn");
@@ -318,17 +391,20 @@ let pendingRequests = [];
 let deferredInstallPrompt = null;
 let lastNonZeroVolume = 0.8;
 let lastRenderedSettingsKey = "";
+let viewedProfileUser = null;
+let selectedRoomMember = null;
 
 // Populate static Material & Twemoji icons once
 navButtons.play.querySelector(".nav-icon").appendChild(createSvgIcon("basketball", 22));
 navButtons.friends.querySelector(".nav-icon").appendChild(createSvgIcon("friends", 22));
 navButtons.rankings.querySelector(".nav-icon").appendChild(createSvgIcon("rankings", 22));
-navButtons.history.querySelector(".nav-icon").appendChild(createSvgIcon("history", 22));
+navButtons.profile.querySelector(".nav-icon").appendChild(createSvgIcon("person", 22));
 for (const slot of document.querySelectorAll(".theme-icon-slot")) {
 	setIconContent(slot, slot.dataset.icon, 20);
 }
 setIconContent(hudFsBtn, "fullscreen", 18);
 setIconContent(profileCloseBtn, "close", 20);
+setIconContent(memberActionCloseBtn, "close", 20);
 setIconContent(inviteCloseBtn, "close", 20);
 for (const btn of document.querySelectorAll(".toggle-pw")) {
 	setIconContent(btn, "visibility", 18);
@@ -396,6 +472,8 @@ function showToast(msg, kind = "info", invitePin = "") {
 	pendingInvitePin = invitePin || "";
 	toastActions.hidden = !pendingInvitePin;
 	toastBanner.hidden = false;
+	if (kind === "error") brOnline.playUiSound("error");
+	else if (invitePin) brOnline.playUiSound("notify");
 	toastTimer = setTimeout(() => {
 		toastBanner.hidden = true;
 		pendingInvitePin = "";
@@ -403,6 +481,7 @@ function showToast(msg, kind = "info", invitePin = "") {
 }
 
 function copyText(text, btn, originalLabel) {
+	brOnline.playUiSound("click");
 	if (navigator.clipboard && navigator.clipboard.writeText) {
 		navigator.clipboard.writeText(text).then(() => {
 			btn.textContent = "Copied";
@@ -414,9 +493,11 @@ function copyText(text, btn, originalLabel) {
 function closeMatchModals() {
 	if (pauseDialog.open) pauseDialog.close();
 	if (gameoverDialog.open) gameoverDialog.close();
+	if (memberActionDialog.open) memberActionDialog.close();
 }
 
 function showErrorPopup(msg) {
+	brOnline.playUiSound("error");
 	errorMessage.textContent = msg || "Something went wrong.";
 	if (!errorDialog.open) errorDialog.showModal();
 	errorOkBtn.focus();
@@ -446,22 +527,24 @@ function enterLobbyShell() {
 	hideNameTags();
 	closeMatchModals();
 	updateAccountAccessUI();
-	if (!brOnline.user && (currentNavPage === "friends" || currentNavPage === "history")) {
+	if (!brOnline.user && (currentNavPage === "friends" || currentNavPage === "profile")) {
 		currentNavPage = "play";
 	}
-	switchNavPage(currentNavPage);
+	switchNavPage(currentNavPage, true);
 }
 
 function updateAccountAccessUI() {
 	const authed = Boolean(brOnline.user);
 	navButtons.friends.hidden = !authed;
-	navButtons.history.hidden = !authed;
+	navButtons.profile.hidden = !authed;
 	guestProfileCard.hidden = authed;
 
 	if (authed) {
-		accountBtn.textContent = `${brOnline.user.nickname} · ${brOnline.user.wins}W`;
+		const u = brOnline.user;
+		accountBtn.textContent = `${u.nickname} · ${u.elo || 1000} Elo`;
 		accountBtn.prepend(createFlagNode(brOnline.countryCode));
 		friendsCountBadge.textContent = String(brOnline.friendsData?.friends?.length || 0);
+		renderMyProfileSummary(u);
 	} else {
 		accountBtn.textContent = "Sign In";
 		accountBtn.prepend(createFlagNode(brOnline.countryCode));
@@ -469,9 +552,33 @@ function updateAccountAccessUI() {
 	}
 }
 
-function switchNavPage(pageKey) {
-	if (!brOnline.user && (pageKey === "friends" || pageKey === "history")) {
+function renderMyProfileSummary(u) {
+	if (!u) return;
+	myProfileNickname.textContent = u.nickname;
+	myProfileUsername.textContent = `@${u.username}`;
+	myProfileTier.textContent = u.tier || "Iron";
+	myProfileElo.textContent = `${u.elo || 1000} Elo`;
+	myProfileWins.textContent = String(u.wins | 0);
+	myProfileLosses.textContent = String(u.losses | 0);
+	myProfileWinrate.textContent = `${u.winRate | 0}%`;
+	const st = u.stats || {};
+	myStatLg.textContent = String(st.longGoals | 0);
+	myStatSg.textContent = String(st.shortGoals | 0);
+	myStatAst.textContent = String(st.assists | 0);
+	myStatStl.textContent = String(st.steals | 0);
+	myStatReb.textContent = String(st.rebounds | 0);
+	myStatTo.textContent = String(st.turnovers | 0);
+	if (document.activeElement !== profileNicknameInput) {
+		profileNicknameInput.value = u.nickname;
+	}
+}
+
+function switchNavPage(pageKey, silent = false) {
+	if (!brOnline.user && (pageKey === "friends" || pageKey === "profile")) {
 		pageKey = "play";
+	}
+	if (!silent && currentNavPage !== pageKey) {
+		brOnline.playUiSound("tab");
 	}
 	currentNavPage = pageKey;
 	for (const [key, btn] of Object.entries(navButtons)) {
@@ -484,7 +591,10 @@ function switchNavPage(pageKey) {
 	if (pageKey === "play") brOnline.peer.refreshRooms();
 	else if (pageKey === "friends" && brOnline.user) brOnline.fetchFriends().then(() => renderFriends(brOnline.friendsData));
 	else if (pageKey === "rankings") refreshRankings();
-	else if (pageKey === "history" && brOnline.user) refreshHistory();
+	else if (pageKey === "profile" && brOnline.user) {
+		renderMyProfileSummary(brOnline.user);
+		refreshHistory();
+	}
 }
 
 function showRoomScreen(state) {
@@ -528,10 +638,16 @@ function renderRoomsList(rooms, pendingPin = "") {
 		nameSpan.className = "row-name";
 		nameSpan.textContent = r.hostName;
 		title.appendChild(nameSpan);
+		if (r.ranked) {
+			const rk = document.createElement("span");
+			rk.className = "tier-badge";
+			rk.textContent = "Ranked";
+			title.appendChild(rk);
+		}
 		if (r.hostTier && r.hostTier !== "Guest") {
 			const tier = document.createElement("span");
 			tier.className = "tier-badge";
-			tier.textContent = r.hostTier;
+			tier.textContent = `${r.hostTier} · ${r.hostElo || 1000}`;
 			title.appendChild(tier);
 		}
 
@@ -540,10 +656,11 @@ function renderRoomsList(rooms, pendingPin = "") {
 		sub.appendChild(createSvgIcon(r.hostDevice === "Mobile" ? "smartphone" : "desktop", 14));
 		const metaTxt = document.createElement("span");
 		const pCount = Number(r.playerCount || 0);
+		const maxP = Number(r.maxPlayers || (r.ranked ? 2 : 4));
 		const sCount = Number(r.spectatorCount || 0);
 		const maxSpec = Number(r.maxSpectators || 6);
 		const specText = sCount > 0 ? ` · ${sCount} Watching` : "";
-		metaTxt.textContent = `${r.hostDevice === "Mobile" ? "Mobile" : "Desktop"} · First to ${r.winScore} · ${pCount}/2 Players${specText}`;
+		metaTxt.textContent = `${r.ranked ? "Ranked 1v1" : "No-Grade"} · First to ${r.winScore} · ${pCount}/${maxP} Players${specText}`;
 		sub.appendChild(metaTxt);
 
 		main.append(title, sub);
@@ -551,14 +668,18 @@ function renderRoomsList(rooms, pendingPin = "") {
 		const actions = document.createElement("div");
 		actions.className = "row-actions";
 
+		const isFull = r.status === "playing" || pCount >= maxP;
 		if (pendingPin === r.pin) {
 			const btn = document.createElement("button");
 			btn.type = "button";
 			btn.className = "btn-sm btn-outline";
 			btn.textContent = "Cancel";
-			btn.addEventListener("click", () => brOnline.cancelPendingJoin());
+			btn.addEventListener("click", () => {
+				brOnline.playUiSound("click");
+				brOnline.cancelPendingJoin();
+			});
 			actions.appendChild(btn);
-		} else if (r.status === "playing" || pCount >= 2 || r.status !== "waiting") {
+		} else if (isFull) {
 			const specBtn = document.createElement("button");
 			specBtn.type = "button";
 			specBtn.className = "btn-sm";
@@ -569,7 +690,10 @@ function renderRoomsList(rooms, pendingPin = "") {
 			} else {
 				specBtn.classList.add("btn-secondary");
 				specBtn.textContent = "Spectate";
-				specBtn.addEventListener("click", () => brOnline.spectateRoom(r.pin, brOnline.localName));
+				specBtn.addEventListener("click", () => {
+					brOnline.playUiSound("click");
+					brOnline.spectateRoom(r.pin, brOnline.localName);
+				});
 			}
 			actions.appendChild(specBtn);
 		} else {
@@ -578,7 +702,10 @@ function renderRoomsList(rooms, pendingPin = "") {
 				watchBtn.type = "button";
 				watchBtn.className = "btn-sm btn-outline";
 				watchBtn.textContent = "Spectate";
-				watchBtn.addEventListener("click", () => brOnline.spectateRoom(r.pin, brOnline.localName));
+				watchBtn.addEventListener("click", () => {
+					brOnline.playUiSound("click");
+					brOnline.spectateRoom(r.pin, brOnline.localName);
+				});
 				actions.appendChild(watchBtn);
 			}
 			const reqBtn = document.createElement("button");
@@ -586,6 +713,7 @@ function renderRoomsList(rooms, pendingPin = "") {
 			reqBtn.className = "btn-sm btn-primary";
 			reqBtn.textContent = "Request";
 			reqBtn.addEventListener("click", () => {
+				brOnline.playUiSound("click");
 				brOnline.requestJoinRoom(r.pin, brOnline.localName);
 				renderRoomsList(list, r.pin);
 			});
@@ -623,6 +751,7 @@ function renderFriends(data) {
 		acc.className = "btn-primary btn-xs";
 		acc.textContent = "Accept";
 		acc.addEventListener("click", async () => {
+			brOnline.playUiSound("ready");
 			await brOnline.respondFriendRequest(req.id, true);
 			renderFriends(await brOnline.fetchFriends());
 		});
@@ -631,6 +760,7 @@ function renderFriends(data) {
 		dec.className = "btn-outline btn-xs";
 		dec.textContent = "Decline";
 		dec.addEventListener("click", async () => {
+			brOnline.playUiSound("click");
 			await brOnline.respondFriendRequest(req.id, false);
 			renderFriends(await brOnline.fetchFriends());
 		});
@@ -650,7 +780,7 @@ function renderFriends(data) {
 
 	for (const f of friends) {
 		const row = document.createElement("div");
-		row.className = "list-row";
+		row.className = "list-row is-clickable";
 
 		const main = document.createElement("div");
 		main.className = "row-main";
@@ -665,22 +795,36 @@ function renderFriends(data) {
 		nameSpan.textContent = f.nickname;
 		const tier = document.createElement("span");
 		tier.className = "tier-badge";
-		tier.textContent = f.tier;
+		tier.textContent = `${f.tier} · ${f.elo || 1000}`;
 		title.append(nameSpan, tier);
 
 		const sub = document.createElement("div");
 		sub.className = "row-sub";
 		sub.textContent = `@${f.username} · ${f.wins}W-${f.losses}L · ${f.online ? "Online" : "Offline"}`;
 		main.append(title, sub);
+		main.addEventListener("click", () => openPlayerProfileModal(f.id));
 
 		const actions = document.createElement("div");
 		actions.className = "row-actions";
+
+		const profBtn = document.createElement("button");
+		profBtn.type = "button";
+		profBtn.className = "btn-outline btn-xs";
+		profBtn.textContent = "Profile";
+		profBtn.addEventListener("click", (e) => {
+			e.stopPropagation();
+			openPlayerProfileModal(f.id);
+		});
+		actions.appendChild(profBtn);
+
 		if (f.online) {
 			const inv = document.createElement("button");
 			inv.type = "button";
 			inv.className = "btn-secondary btn-xs";
 			inv.textContent = "Invite";
-			inv.addEventListener("click", () => {
+			inv.addEventListener("click", (e) => {
+				e.stopPropagation();
+				brOnline.playUiSound("click");
 				if (brOnline.phase !== "room") {
 					brOnline.createLobby(brOnline.localName);
 					setTimeout(() => brOnline.inviteFriend(f.id), 350);
@@ -695,7 +839,9 @@ function renderFriends(data) {
 		rem.className = "btn-danger-outline btn-xs icon-only-btn";
 		rem.setAttribute("aria-label", `Remove ${f.nickname}`);
 		setIconContent(rem, "delete", 16);
-		rem.addEventListener("click", async () => {
+		rem.addEventListener("click", async (e) => {
+			e.stopPropagation();
+			brOnline.playUiSound("click");
 			await brOnline.removeFriend(f.id);
 			renderFriends(await brOnline.fetchFriends());
 		});
@@ -705,32 +851,22 @@ function renderFriends(data) {
 	}
 }
 
-const DEFAULT_TIERS = [
-	{ name: "Rookie", minWins: 0 },
-	{ name: "Bronze", minWins: 3 },
-	{ name: "Silver", minWins: 8 },
-	{ name: "Gold", minWins: 15 },
-	{ name: "Platinum", minWins: 25 },
-	{ name: "Diamond", minWins: 40 },
-	{ name: "Master", minWins: 60 }
-];
-
 function renderTiersCard(tiers, me) {
 	if (!rankTiersGrid) return;
-	const list = Array.isArray(tiers) && tiers.length ? tiers : DEFAULT_TIERS;
+	const list = Array.isArray(tiers) && tiers.length ? tiers : DEFAULT_ELO_TIERS;
 	rankTiersGrid.textContent = "";
-	const myWins = me ? (me.wins | 0) : -1;
+	const myElo = me ? (me.elo | 0) : -1;
 	for (const t of list) {
 		const chip = document.createElement("div");
 		const isCurrent = Boolean(me && me.tier === t.name);
-		const isUnlocked = Boolean(me && myWins >= t.minWins);
+		const isUnlocked = Boolean(me && myElo >= t.minElo);
 		chip.className = `tier-step-chip${isUnlocked ? " is-unlocked" : ""}${isCurrent ? " is-current" : ""}`;
 		const nameEl = document.createElement("span");
 		nameEl.className = "tier-step-name";
 		nameEl.textContent = t.name;
 		const reqEl = document.createElement("span");
 		reqEl.className = "tier-step-req";
-		reqEl.textContent = t.minWins === 0 ? "0+ wins" : `${t.minWins}+ wins`;
+		reqEl.textContent = t.minElo === 0 ? "< 1000" : `${t.minElo}+`;
 		chip.append(nameEl, reqEl);
 		rankTiersGrid.appendChild(chip);
 	}
@@ -755,19 +891,19 @@ async function refreshRankings() {
 		myRankNum.textContent = `#${me.rank}`;
 		myRankName.textContent = me.nickname || me.username;
 		myRankTier.textContent = me.tier;
-		myRankRecord.textContent = `${me.wins}W-${me.losses}L`;
-		myRankWr.textContent = `${me.winRate}%`;
+		myRankRecord.textContent = `${me.wins}W-${me.losses}L · ${me.winRate}% WR`;
+		myRankElo.textContent = `${me.elo} Elo`;
 		if (me.nextTier) {
-			const base = me.tierMinWins | 0;
-			const span = Math.max(1, me.nextTier.minWins - base);
-			const cur = Math.max(0, me.wins - base);
+			const base = me.tierMinElo | 0;
+			const span = Math.max(1, me.nextTier.minElo - base);
+			const cur = Math.max(0, me.elo - base);
 			const pct = Math.min(100, Math.round((cur / span) * 100));
-			rankProgressLabel.textContent = `${me.wins} / ${me.nextTier.minWins} wins · ${me.nextTier.winsNeeded} more for ${me.nextTier.name}`;
+			rankProgressLabel.textContent = `${me.elo} / ${me.nextTier.minElo} Elo · ${me.nextTier.eloNeeded} to ${me.nextTier.name}`;
 			rankProgressPct.textContent = `${pct}%`;
 			rankTierProgress.max = span;
 			rankTierProgress.value = Math.min(span, cur);
 		} else {
-			rankProgressLabel.textContent = `${me.wins} wins · Top tier reached`;
+			rankProgressLabel.textContent = `${me.elo} Elo · Top tier reached`;
 			rankProgressPct.textContent = "MAX";
 			rankTierProgress.max = 100;
 			rankTierProgress.value = 100;
@@ -778,7 +914,8 @@ async function refreshRankings() {
 
 	for (const item of res.top) {
 		const row = document.createElement("div");
-		row.className = "list-row";
+		row.className = "list-row is-clickable";
+		row.addEventListener("click", () => openPlayerProfileModal(item.id));
 		const main = document.createElement("div");
 		main.className = "row-main";
 		const title = document.createElement("div");
@@ -795,27 +932,24 @@ async function refreshRankings() {
 
 		const sub = document.createElement("div");
 		sub.className = "row-sub";
-		sub.textContent = `@${item.username} · ${item.wins}W-${item.losses}L`;
+		sub.textContent = `@${item.username} · ${item.wins}W-${item.losses}L · ${item.winRate}% WR`;
 		main.append(title, sub);
 
-		const wrBadge = document.createElement("span");
-		wrBadge.className = "rank-wr-pill";
-		wrBadge.textContent = `${item.winRate}%`;
-		row.append(main, wrBadge);
+		const eloBadge = document.createElement("span");
+		eloBadge.className = "rank-wr-pill";
+		eloBadge.textContent = `${item.elo} Elo`;
+		row.append(main, eloBadge);
 		rankingsListEl.appendChild(row);
 	}
 }
 
-async function refreshHistory() {
-	if (!brOnline.user) return;
-	const res = await brOnline.fetchHistory();
-	historyListEl.textContent = "";
-	const list = res?.history || [];
-	if (list.length === 0) {
+function renderMatchHistoryList(container, list) {
+	container.textContent = "";
+	if (!Array.isArray(list) || list.length === 0) {
 		const empty = document.createElement("div");
 		empty.className = "empty-state";
-		empty.textContent = "No matches played yet";
-		historyListEl.appendChild(empty);
+		empty.textContent = "No ranked matches played yet";
+		container.appendChild(empty);
 		return;
 	}
 
@@ -836,28 +970,130 @@ async function refreshHistory() {
 
 		const sub = document.createElement("div");
 		sub.className = "row-sub";
-		sub.textContent = `First to ${m.winScore}${m.forfeit ? " · Forfeit" : ""} · ${timeAgo(m.playedAt)} ago`;
+		sub.textContent = `First to ${m.winScore}${m.forfeit ? " · Forfeit" : ""} · PS ${m.yourPs ?? 0} · ${timeAgo(m.playedAt)} ago`;
 		main.append(title, sub);
-		row.appendChild(main);
-		historyListEl.appendChild(row);
+
+		if (m.yourStats) {
+			const s = m.yourStats;
+			const pills = document.createElement("div");
+			pills.className = "stat-pills-row";
+			for (const txt of [
+				`LG ${s.longGoals | 0}`,
+				`SG ${s.shortGoals | 0}`,
+				`AST ${s.assists | 0}`,
+				`STL ${s.steals | 0}`,
+				`REB ${s.rebounds | 0}`,
+				`TO ${s.turnovers | 0}`
+			]) {
+				const p = document.createElement("span");
+				p.className = "mini-stat-pill";
+				p.textContent = txt;
+				pills.appendChild(p);
+			}
+			main.appendChild(pills);
+		}
+
+		const actions = document.createElement("div");
+		actions.className = "row-actions";
+		const delta = Number(m.eloDelta || 0);
+		const deltaPill = document.createElement("span");
+		deltaPill.className = `elo-delta-pill ${delta >= 0 ? "is-gain" : "is-loss"}`;
+		deltaPill.textContent = `${delta >= 0 ? "+" : ""}${delta}`;
+		actions.appendChild(deltaPill);
+
+		row.append(main, actions);
+		container.appendChild(row);
 	}
 }
 
-function renderRoomSettings(settings, isHost) {
+async function refreshHistory() {
+	if (!brOnline.user) return;
+	const res = await brOnline.fetchHistory();
+	renderMatchHistoryList(historyListEl, res?.history || []);
+}
+
+async function openPlayerProfileModal(userId) {
+	if (!userId) return;
+	brOnline.playUiSound("open");
+	const res = await brOnline.fetchUserProfile(userId);
+	if (!res.ok || !res.user) {
+		showErrorPopup(res.error || "Could not load player profile.");
+		return;
+	}
+	const u = res.user;
+	viewedProfileUser = u;
+
+	profileNicknameEl.textContent = u.nickname;
+	profileUsernameEl.textContent = `@${u.username}`;
+	profileTierEl.textContent = u.tier || "Iron";
+	profileEloEl.textContent = `${u.elo || 1000} Elo`;
+	profileRankEl.textContent = u.rank ? `#${u.rank}` : "#-";
+	profileRecordEl.textContent = `${u.wins | 0}W-${u.losses | 0}L`;
+	profileWinrateEl.textContent = `${u.winRate | 0}%`;
+
+	const st = u.stats || {};
+	vpStatLg.textContent = String(st.longGoals | 0);
+	vpStatSg.textContent = String(st.shortGoals | 0);
+	vpStatAst.textContent = String(st.assists | 0);
+	vpStatStl.textContent = String(st.steals | 0);
+	vpStatReb.textContent = String(st.rebounds | 0);
+	vpStatTo.textContent = String(st.turnovers | 0);
+
+	if (brOnline.user && res.friendStatus === "none") {
+		vpAddFriendBtn.hidden = false;
+		vpAddFriendBtn.disabled = false;
+		vpAddFriendBtn.textContent = "Add Friend";
+	} else if (res.friendStatus === "outgoing") {
+		vpAddFriendBtn.hidden = false;
+		vpAddFriendBtn.disabled = true;
+		vpAddFriendBtn.textContent = "Friend Request Sent";
+	} else {
+		vpAddFriendBtn.hidden = true;
+	}
+
+	renderMatchHistoryList(vpHistoryList, res.history || []);
+	if (!profileDialog.open) profileDialog.showModal();
+}
+
+function openMemberActionModal(member) {
+	if (!member) return;
+	selectedRoomMember = member;
+	brOnline.playUiSound("open");
+	maName.textContent = member.name || "Player";
+	const handlePart = member.username ? `@${member.username}` : "Guest";
+	maSub.textContent = `${handlePart} · ${member.device === "Mobile" ? "Mobile" : "Desktop"} · ${member.rttMs || 0} ms`;
+	maTier.textContent = member.tier && member.tier !== "Guest" ? `${member.tier} · ${member.elo || 1000}` : "Guest";
+
+	maProfileBtn.hidden = !member.userId;
+
+	const isSelf = member.id === brOnline.myMemberId;
+	const alreadyFriend = member.userId && (brOnline.friendsData?.friends || []).some((f) => f.id === member.userId);
+	maFriendBtn.hidden = !(brOnline.user && member.userId && !isSelf && !alreadyFriend);
+	maFriendBtn.disabled = false;
+	maFriendBtn.textContent = "Add Friend";
+
+	maKickBtn.hidden = !(brOnline.isHost && !isSelf);
+	if (!memberActionDialog.open) memberActionDialog.showModal();
+}
+
+function renderRoomSettings(settings, isHost, ranked) {
 	const s = settings || brOnline.roomSettings;
-	const keySig = `${isHost}:${JSON.stringify(s)}`;
+	const canEdit = isHost && !ranked;
+	const keySig = `${canEdit}:${ranked}:${JSON.stringify(s)}`;
 	if (keySig === lastRenderedSettingsKey) return;
 	lastRenderedSettingsKey = keySig;
 
 	winscoreValue.textContent = String(s.winScore || 5);
-	winscoreDec.disabled = !isHost || s.winScore <= 1;
-	winscoreInc.disabled = !isHost || s.winScore >= 20;
-	settingsLockNote.textContent = isHost ? "Host controls" : "Host sets rules";
+	winscoreDec.disabled = !canEdit || s.winScore <= 1;
+	winscoreInc.disabled = !canEdit || s.winScore >= 20;
+	settingsLockNote.textContent = ranked
+		? "Locked for Ranked 1v1"
+		: (isHost ? "Host controls" : "Host sets rules");
 
 	for (const btn of scorePresetBtns) {
 		const val = Number(btn.dataset.score);
 		btn.classList.toggle("is-active", val === s.winScore);
-		btn.disabled = !isHost;
+		btn.disabled = !canEdit;
 	}
 
 	for (const [key, container] of Object.entries(chipGroups)) {
@@ -869,9 +1105,10 @@ function renderRoomSettings(settings, isHost) {
 			chip.type = "button";
 			chip.className = `chip-btn ${activeSet.has(opt.id) ? "is-active" : ""}`;
 			chip.textContent = opt.label;
-			chip.disabled = !isHost;
-			if (isHost) {
+			chip.disabled = !canEdit;
+			if (canEdit) {
 				chip.addEventListener("click", () => {
+					brOnline.playUiSound("toggle");
 					const current = new Set(brOnline.roomSettings[key] || []);
 					if (current.has(opt.id)) {
 						if (current.size <= 1) return;
@@ -905,6 +1142,7 @@ function renderJoinRequests() {
 		acc.className = "btn-primary btn-xs";
 		acc.textContent = "Accept";
 		acc.addEventListener("click", () => {
+			brOnline.playUiSound("ready");
 			pendingRequests = pendingRequests.filter((r) => r.requestId !== req.requestId);
 			renderJoinRequests();
 			brOnline.respondJoinRequest(req.requestId, true);
@@ -914,6 +1152,7 @@ function renderJoinRequests() {
 		dec.className = "btn-danger-outline btn-xs";
 		dec.textContent = "Deny";
 		dec.addEventListener("click", () => {
+			brOnline.playUiSound("click");
 			pendingRequests = pendingRequests.filter((r) => r.requestId !== req.requestId);
 			renderJoinRequests();
 			brOnline.respondJoinRequest(req.requestId, false);
@@ -923,13 +1162,21 @@ function renderJoinRequests() {
 	}
 }
 
-function renderPlayerSlot(slotEl, slotIdx, player, state) {
-	if (!slotEl) return;
-	slotEl.textContent = "";
-	const isHost = Boolean(state.isHost);
+function renderSeatCard(seatKey, label, player, state) {
+	const el = roomSeatEls[seatKey];
+	if (!el) return;
+	const ranked = Boolean(state.ranked);
+	const isBackSeat = seatKey === "redBack" || seatKey === "blueBack";
+	el.hidden = ranked && isBackSeat;
+	if (el.hidden) return;
+
+	el.textContent = "";
+	const isRed = seatKey.startsWith("red");
+	el.className = `player-slot-card ${isRed ? "seat-red" : "seat-blue"} ${player ? "is-occupied is-clickable" : ""}`;
+	el.onclick = null;
+
 	const head = document.createElement("div");
 	head.className = "slot-head";
-
 	const badges = document.createElement("div");
 	badges.className = "slot-role-badges";
 
@@ -960,7 +1207,7 @@ function renderPlayerSlot(slotEl, slotIdx, player, state) {
 		fs.appendChild(createFlagNode(player.countryCode));
 		const nm = document.createElement("strong");
 		nm.className = "slot-name";
-		nm.textContent = player.name || `Player ${slotIdx + 1}`;
+		nm.textContent = player.name || "Player";
 		ident.append(fs, nm);
 
 		const meta = document.createElement("div");
@@ -970,23 +1217,15 @@ function renderPlayerSlot(slotEl, slotIdx, player, state) {
 		setDeviceChip(dev, player.device);
 		const tier = document.createElement("span");
 		tier.className = "meta-chip";
-		tier.textContent = player.tier && player.tier !== "Guest" ? `${player.tier} (${player.wins || 0}W)` : "Guest";
+		tier.textContent = player.tier && player.tier !== "Guest" ? `${player.tier} · ${player.elo || 1000}` : "Guest";
 		meta.append(dev, tier);
 
-		if (isHost && !isMe) {
-			const kickBtn = document.createElement("button");
-			kickBtn.type = "button";
-			kickBtn.className = "btn-danger-outline btn-xs";
-			kickBtn.textContent = "Kick";
-			kickBtn.addEventListener("click", () => brOnline.kickMember(player.id));
-			meta.appendChild(kickBtn);
-		}
-
-		slotEl.append(head, ident, meta);
+		el.append(head, ident, meta);
+		el.onclick = () => openMemberActionModal(player);
 	} else {
 		const eb = document.createElement("span");
 		eb.className = "slot-role-badge";
-		eb.textContent = `Slot ${slotIdx + 1} · Open`;
+		eb.textContent = label;
 		badges.appendChild(eb);
 		head.appendChild(badges);
 
@@ -994,19 +1233,22 @@ function renderPlayerSlot(slotEl, slotIdx, player, state) {
 		emptyRow.className = "slot-empty-actions";
 		const waitTxt = document.createElement("span");
 		waitTxt.className = "slot-waiting-text";
-		waitTxt.textContent = "Waiting for player";
+		waitTxt.textContent = "Open";
 		const actRow = document.createElement("div");
 		actRow.className = "slot-action-row";
 
-		if (state.mySeat === "spectate") {
-			const playBtn = document.createElement("button");
-			playBtn.type = "button";
-			playBtn.className = "btn-primary btn-xs";
-			playBtn.textContent = "Join Slot";
-			playBtn.addEventListener("click", () => brOnline.setSeat("play"));
-			actRow.appendChild(playBtn);
-		}
-		if (isHost && brOnline.user) {
+		const joinBtn = document.createElement("button");
+		joinBtn.type = "button";
+		joinBtn.className = "btn-primary btn-xs";
+		joinBtn.textContent = "Sit Here";
+		joinBtn.disabled = Boolean(ranked && !brOnline.user);
+		joinBtn.addEventListener("click", () => {
+			brOnline.playUiSound("click");
+			brOnline.setSeat(seatKey);
+		});
+		actRow.appendChild(joinBtn);
+
+		if (state.isHost && brOnline.user) {
 			const invBtn = document.createElement("button");
 			invBtn.type = "button";
 			invBtn.className = "btn-secondary btn-xs";
@@ -1016,27 +1258,37 @@ function renderPlayerSlot(slotEl, slotIdx, player, state) {
 		}
 
 		emptyRow.append(waitTxt, actRow);
-		slotEl.append(head, emptyRow);
+		el.append(head, emptyRow);
 	}
 }
 
 function updateRoomScreen(state) {
 	if (!state) return;
 	const isHost = Boolean(state.isHost);
-	const players = Array.isArray(state.players) ? state.players : [null, null];
+	const ranked = Boolean(state.ranked);
+	const seats = state.seats || {};
+	const seatedList = [seats.redFront, seats.redBack, seats.blueFront, seats.blueBack].filter(Boolean);
 	const spectators = Array.isArray(state.spectators) ? state.spectators : [];
 	const maxSpec = state.maxSpectators || 6;
 
 	roomPinBadge.textContent = `PIN ${formatPin(state.pin)}`;
+	roomFormatBadge.textContent = state.format || (ranked ? "1v1 Ranked" : "Need Teams");
 
-	renderPlayerSlot(roomSlotEls[0], 0, players[0], state);
-	renderPlayerSlot(roomSlotEls[1], 1, players[1], state);
+	modeNogradeBtn.classList.toggle("is-active", !ranked);
+	modeRankedBtn.classList.toggle("is-active", ranked);
+	modeNogradeBtn.disabled = !isHost;
+	modeRankedBtn.disabled = !isHost;
+
+	renderSeatCard("redFront", "Front", seats.redFront, state);
+	renderSeatCard("redBack", "Back", seats.redBack, state);
+	renderSeatCard("blueFront", "Front", seats.blueFront, state);
+	renderSeatCard("blueBack", "Back", seats.blueBack, state);
 
 	spectatorsCountBadge.textContent = `${spectators.length} / ${maxSpec}`;
-	const openPlayerSlot = !players[0] || !players[1];
+	const canJoinAnyPlaySeat = seatedList.length < (ranked ? 2 : 4);
 	if (state.mySeat === "spectate") {
 		switchSeatBtn.textContent = "Switch to Play";
-		switchSeatBtn.disabled = !openPlayerSlot;
+		switchSeatBtn.disabled = !canJoinAnyPlaySeat || (ranked && !brOnline.user);
 	} else {
 		switchSeatBtn.textContent = "Move to Spectate";
 		switchSeatBtn.disabled = spectators.length >= maxSpec;
@@ -1051,7 +1303,8 @@ function updateRoomScreen(state) {
 	} else {
 		for (const sp of spectators) {
 			const row = document.createElement("div");
-			row.className = "list-row";
+			row.className = "list-row is-clickable";
+			row.addEventListener("click", () => openMemberActionModal(sp));
 
 			const main = document.createElement("div");
 			main.className = "row-main";
@@ -1073,7 +1326,7 @@ function updateRoomScreen(state) {
 			sub.className = "row-sub";
 			sub.appendChild(createSvgIcon(sp.device === "Mobile" ? "smartphone" : "desktop", 14));
 			const subTxt = document.createElement("span");
-			subTxt.textContent = sp.tier && sp.tier !== "Guest" ? sp.tier : "Guest";
+			subTxt.textContent = sp.tier && sp.tier !== "Guest" ? `${sp.tier} · ${sp.elo || 1000}` : "Guest";
 			const ping = document.createElement("span");
 			ping.className = "ping-chip";
 			ping.dataset.pingId = sp.id;
@@ -1082,39 +1335,27 @@ function updateRoomScreen(state) {
 
 			main.append(title, sub);
 			row.appendChild(main);
-
-			if (isHost && sp.id !== state.myId) {
-				const actions = document.createElement("div");
-				actions.className = "row-actions";
-				const kBtn = document.createElement("button");
-				kBtn.type = "button";
-				kBtn.className = "btn-danger-outline btn-xs";
-				kBtn.textContent = "Kick";
-				kBtn.addEventListener("click", () => brOnline.kickMember(sp.id));
-				actions.appendChild(kBtn);
-				row.appendChild(actions);
-			}
 			roomSpectatorsList.appendChild(row);
 		}
 	}
 
-	renderRoomSettings(state.settings, isHost);
+	renderRoomSettings(state.settings, isHost, ranked);
 	renderJoinRequests();
 
-	const hasTwoPlayers = Boolean(players[0] && players[1]);
-	const unreadyGuest = players.find((p) => p && !p.isHost && !p.ready);
-
+	const unreadyPlayer = seatedList.find((p) => !p.isHost && !p.ready);
 	if (isHost) {
 		startMatchBtn.hidden = false;
 		readyToggleBtn.hidden = true;
 		startMatchBtn.disabled = !state.canStart || brOnline.startingMatch;
 		startMatchBtn.textContent = brOnline.startingMatch ? "Starting..." : "Start Match";
-		if (!hasTwoPlayers) {
-			roomStatus.textContent = "Need 2 players in slots to start.";
-		} else if (unreadyGuest) {
-			roomStatus.textContent = `Waiting for ${unreadyGuest.name} to press Ready`;
+		if (!state.format) {
+			roomStatus.textContent = "Need at least 1 player on Red and Blue.";
+		} else if (ranked && state.format !== "1v1") {
+			roomStatus.textContent = "Ranked matches are 1v1 only.";
+		} else if (unreadyPlayer) {
+			roomStatus.textContent = `Waiting for ${unreadyPlayer.name} to press Ready`;
 		} else {
-			roomStatus.textContent = "All players ready";
+			roomStatus.textContent = `${state.format} · All players ready`;
 		}
 	} else if (state.mySeat === "play") {
 		startMatchBtn.hidden = true;
@@ -1122,7 +1363,7 @@ function updateRoomScreen(state) {
 		if (state.myReady) {
 			readyToggleBtn.textContent = "Ready ✓";
 			readyToggleBtn.classList.add("btn-ready-active");
-			roomStatus.textContent = hasTwoPlayers ? "Waiting for host to start" : "Waiting for second player";
+			roomStatus.textContent = state.format ? `${state.format} · Waiting for host` : "Waiting for teams";
 		} else {
 			readyToggleBtn.textContent = "Ready";
 			readyToggleBtn.classList.remove("btn-ready-active");
@@ -1131,26 +1372,28 @@ function updateRoomScreen(state) {
 	} else {
 		startMatchBtn.hidden = true;
 		readyToggleBtn.hidden = true;
-		roomStatus.textContent = hasTwoPlayers ? "Spectating · Waiting for host to start" : "Spectating · Waiting for players";
+		roomStatus.textContent = state.format ? `Spectating ${state.format} · Waiting for host` : "Spectating · Waiting for players";
 	}
 }
 
-// Name Tags & Floating Twemoji Emojis
+// Name Tags Under Characters (no interference!) + Per-Character Head Emojis
 function hideNameTags() {
 	playerNameLayer.hidden = true;
 	for (let i = 0; i < 4; i++) {
 		if (!nameTagEls[i].hidden) nameTagEls[i].hidden = true;
+		if (headEmoteEls[i] && !headEmoteEls[i].hidden) headEmoteEls[i].hidden = true;
 		lastTagPos[i].x = NaN;
 		lastTagPos[i].y = NaN;
+		lastHeadEmotes[i] = "";
 	}
-	emoteLeftEl.hidden = true;
-	emoteRightEl.hidden = true;
-	lastLeftEmote = "";
-	lastRightEmote = "";
 }
 
-function positionBubble(el, x, y, offsetY = 0) {
-	el.style.transform = `translate3d(${x.toFixed(1)}px, ${(y + offsetY).toFixed(1)}px, 0) translate(-50%, -100%)`;
+function positionUnderChar(el, x, y) {
+	el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, 0%)`;
+}
+
+function positionAboveHead(el, x, y) {
+	el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
 }
 
 let cachedVw = window.innerWidth;
@@ -1164,92 +1407,76 @@ window.addEventListener("orientationchange", syncViewportBounds);
 document.addEventListener("fullscreenchange", syncViewportBounds);
 document.addEventListener("webkitfullscreenchange", syncViewportBounds);
 
-const placedBuf = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
-
-function updateNameTags({ coords, leftName, rightName, mySide, emotes }) {
+function updateNameTags({ coords, emoteCoords, charNames, yourCharIndices, mySide, emotes }) {
 	if (!coords) {
 		hideNameTags();
 		return;
 	}
 	let anyVisible = false;
-	let placedCount = 0;
 	const vw = cachedVw;
 	const vh = cachedVh;
+	const mineSet = Array.isArray(yourCharIndices) ? yourCharIndices : [];
 
 	for (let i = 0; i < 4; i++) {
 		const c = coords[i];
 		const el = nameTagEls[i];
 		if (!c || c.valid === false || !el) {
 			if (el && !el.hidden) el.hidden = true;
+			if (headEmoteEls[i] && !headEmoteEls[i].hidden) headEmoteEls[i].hidden = true;
 			continue;
 		}
 		anyVisible = true;
-		const isRightSide = i < 2;
-		const desiredName = isRightSide ? rightName : leftName;
+		const desiredName = (charNames && charNames[i]) || (i < 2 ? "Right" : "Left");
 		if (lastTagTexts[i] !== desiredName) {
 			lastTagTexts[i] = desiredName;
 			el.textContent = desiredName;
 		}
 
-		const isMyTeam =
-			mySide === "spectator" ||
-			(isRightSide && mySide === "right") ||
-			(!isRightSide && mySide === "left");
+		const isRightSide = i < 2;
 		const teamSide = isRightSide ? "right" : "left";
-		const targetClass = isMyTeam
-			? (teamSide === "left" ? "char-name-tag team-left" : "char-name-tag team-right")
-			: "char-name-tag team-grey";
+		let targetClass;
+		if (mySide === "spectator") {
+			targetClass = teamSide === "left" ? "char-name-tag team-left" : "char-name-tag team-right";
+		} else if (mineSet.includes(i)) {
+			targetClass = teamSide === "left" ? "char-name-tag team-left" : "char-name-tag team-right";
+		} else if (teamSide === mySide) {
+			targetClass = teamSide === "left" ? "char-name-tag team-left-ally" : "char-name-tag team-right-ally";
+		} else {
+			targetClass = "char-name-tag team-grey";
+		}
+
 		if (lastTagClasses[i] !== targetClass) {
 			lastTagClasses[i] = targetClass;
 			el.className = targetClass;
 		}
 
-		let x = Math.max(40, Math.min(vw - 40, c.x));
-		let y = Math.max(54, Math.min(vh - 10, c.y));
-		for (let j = 0; j < placedCount; j++) {
-			const prev = placedBuf[j];
-			if (Math.abs(x - prev.x) < 56 && Math.abs(y - prev.y) < 20) {
-				y = Math.max(54, prev.y - 20);
-			}
-		}
-		const slot = placedBuf[placedCount++];
-		slot.x = x;
-		slot.y = y;
+		// Anchor straight underneath each character without pushing/colliding other tags
+		const x = Math.max(36, Math.min(vw - 36, c.x));
+		const y = Math.max(40, Math.min(vh - 28, c.y));
 
 		if (el.hidden) el.hidden = false;
 		const prevPos = lastTagPos[i];
 		if (!(Math.abs(x - prevPos.x) < 0.25 && Math.abs(y - prevPos.y) < 0.25)) {
 			prevPos.x = x;
 			prevPos.y = y;
-			positionBubble(el, x, y);
+			positionUnderChar(el, x, y);
 		}
-	}
 
-	const leftAnchor = !nameTagEls[2].hidden ? lastTagPos[2] : lastTagPos[3];
-	const rightAnchor = !nameTagEls[0].hidden ? lastTagPos[0] : lastTagPos[1];
-
-	if (emotes?.left && Number.isFinite(leftAnchor?.x)) {
-		if (lastLeftEmote !== emotes.left.emoji) {
-			lastLeftEmote = emotes.left.emoji;
-			emoteLeftEl.textContent = "";
-			emoteLeftEl.appendChild(createEmoteNode(lastLeftEmote));
+		// Emote bubble above character head
+		const emData = Array.isArray(emotes) ? emotes[i] : null;
+		const ec = emoteCoords ? emoteCoords[i] : null;
+		const emEl = headEmoteEls[i];
+		if (emEl && emData && ec && ec.valid !== false) {
+			if (lastHeadEmotes[i] !== emData.emoji) {
+				lastHeadEmotes[i] = emData.emoji;
+				emEl.textContent = "";
+				emEl.appendChild(createEmoteNode(emData.emoji));
+			}
+			emEl.hidden = false;
+			positionAboveHead(emEl, Math.max(24, Math.min(vw - 24, ec.x)), Math.max(44, Math.min(vh - 40, ec.y)));
+		} else if (emEl) {
+			emEl.hidden = true;
 		}
-		emoteLeftEl.hidden = false;
-		positionBubble(emoteLeftEl, leftAnchor.x, leftAnchor.y, -24);
-	} else {
-		emoteLeftEl.hidden = true;
-	}
-
-	if (emotes?.right && Number.isFinite(rightAnchor?.x)) {
-		if (lastRightEmote !== emotes.right.emoji) {
-			lastRightEmote = emotes.right.emoji;
-			emoteRightEl.textContent = "";
-			emoteRightEl.appendChild(createEmoteNode(lastRightEmote));
-		}
-		emoteRightEl.hidden = false;
-		positionBubble(emoteRightEl, rightAnchor.x, rightAnchor.y, -24);
-	} else {
-		emoteRightEl.hidden = true;
 	}
 
 	if (playerNameLayer.hidden !== !anyVisible) {
@@ -1260,6 +1487,7 @@ function updateNameTags({ coords, leftName, rightName, mySide, emotes }) {
 // Tabs (Auth Gate)
 function setupTabGroup(tabs, panels, onSelect) {
 	const activate = (idx, focusTab = false) => {
+		brOnline.playUiSound("tab");
 		tabs.forEach((tab, i) => {
 			const active = i === idx;
 			tab.setAttribute("aria-selected", active ? "true" : "false");
@@ -1289,7 +1517,7 @@ setupTabGroup(authTabs, [signinForm, signupForm], () => {
 	signupError.textContent = "";
 });
 
-// Dark Mode Toggle & Three-State Theme Controls (dark-mode-toggle)
+// Dark Mode Toggle & Three-State Theme Controls
 function getStoredColorScheme() {
 	try {
 		const v = localStorage.getItem("color-scheme");
@@ -1317,6 +1545,7 @@ function applyColorScheme(stored) {
 }
 
 function toggleColorScheme() {
+	brOnline.playUiSound("toggle");
 	const systemDark = darkMql.matches;
 	const stored = getStoredColorScheme();
 	const renderedDark = stored === "dark" || (!stored && systemDark);
@@ -1336,6 +1565,7 @@ for (const btn of [gateThemeBtn, lobbyThemeBtn]) {
 }
 for (const btn of themeChoiceBtns) {
 	btn.addEventListener("click", () => {
+		brOnline.playUiSound("toggle");
 		const choice = btn.dataset.themeChoice;
 		if (choice === "system") {
 			try { localStorage.removeItem("color-scheme"); } catch (_) {}
@@ -1351,6 +1581,13 @@ window.addEventListener("storage", (e) => {
 });
 darkMql.addEventListener("change", () => applyColorScheme(getStoredColorScheme()));
 
+// Keep installed Android PWA fullscreen on gesture
+document.addEventListener("pointerdown", () => {
+	if (brOnline.isStandalonePwa() && !document.fullscreenElement) {
+		brOnline.tryEnterFullscreen();
+	}
+}, { passive: true });
+
 // Bottom Navigation Wiring
 for (const [key, btn] of Object.entries(navButtons)) {
 	btn.addEventListener("click", () => switchNavPage(key));
@@ -1359,6 +1596,7 @@ for (const [key, btn] of Object.entries(navButtons)) {
 // Volume Popovers & Sliders
 lobbyVolBtn.addEventListener("click", (e) => {
 	e.stopPropagation();
+	brOnline.playUiSound("click");
 	const next = !lobbyVolPopover.hidden;
 	lobbyVolPopover.hidden = next;
 	lobbyVolBtn.setAttribute("aria-expanded", String(!next));
@@ -1440,9 +1678,11 @@ signinForm.addEventListener("submit", async (e) => {
 		password: signinPassword.value
 	});
 	if (!res.ok) {
+		brOnline.playUiSound("error");
 		signinError.textContent = res.error || "Sign in failed.";
 		return;
 	}
+	brOnline.playUiSound("ready");
 	signinPassword.value = "";
 	enterLobbyShell();
 });
@@ -1456,50 +1696,101 @@ signupForm.addEventListener("submit", async (e) => {
 		password: signupPassword.value
 	});
 	if (!res.ok) {
+		brOnline.playUiSound("error");
 		signupError.textContent = res.error || "Account creation failed.";
 		return;
 	}
+	brOnline.playUiSound("ready");
 	signupPassword.value = "";
 	enterLobbyShell();
 });
 
 guestEntryForm.addEventListener("submit", (e) => {
 	e.preventDefault();
+	brOnline.playUiSound("click");
 	brOnline.enterAsGuest(guestNameInput.value);
 	enterLobbyShell();
 });
 
 guestRenameForm.addEventListener("submit", (e) => {
 	e.preventDefault();
+	brOnline.playUiSound("click");
 	playerNameInput.value = brOnline.setGuestName(playerNameInput.value);
 	showToast("Nickname saved");
 });
 
-guestSigninCta.addEventListener("click", () => showAuthGate(false));
+guestSigninCta.addEventListener("click", () => {
+	brOnline.playUiSound("click");
+	showAuthGate(false);
+});
 
-// Account / Profile Modal
-function openProfileModal() {
-	const u = brOnline.user;
-	if (!u) {
+// Top Header Account Pill -> jumps straight to Profile page (or Auth Gate for guests)
+accountBtn.addEventListener("click", () => {
+	if (brOnline.user) {
+		if (!viewRoom.hidden) {
+			openPlayerProfileModal(brOnline.user.id);
+		} else {
+			switchNavPage("profile");
+		}
+	} else {
 		showAuthGate(false);
+	}
+});
+
+profileCloseBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
+	profileDialog.close();
+});
+memberActionCloseBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
+	memberActionDialog.close();
+});
+inviteCloseBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
+	inviteDialog.close();
+});
+
+vpAddFriendBtn.addEventListener("click", async () => {
+	if (!viewedProfileUser?.username) return;
+	brOnline.playUiSound("click");
+	const res = await brOnline.addFriend(viewedProfileUser.username);
+	if (!res.ok) {
+		showErrorPopup(res.error || "Could not send friend request.");
 		return;
 	}
-	profileNicknameEl.textContent = u.nickname;
-	profileUsernameEl.textContent = `@${u.username}`;
-	profileTierEl.textContent = u.tier;
-	profileWinsEl.textContent = String(u.wins);
-	profileLossesEl.textContent = String(u.losses);
-	profileWinrateEl.textContent = `${u.winRate}%`;
-	profileNicknameInput.value = u.nickname;
-	if (!profileDialog.open) profileDialog.showModal();
-}
-
-accountBtn.addEventListener("click", () => {
-	if (brOnline.user) openProfileModal();
-	else showAuthGate(false);
+	vpAddFriendBtn.disabled = true;
+	vpAddFriendBtn.textContent = res.accepted ? "Friends ✓" : "Request Sent";
+	showToast(res.accepted ? "Friend added" : "Friend request sent");
+	brOnline.fetchFriends().then(() => renderFriends(brOnline.friendsData));
 });
-profileCloseBtn.addEventListener("click", () => profileDialog.close());
-inviteCloseBtn.addEventListener("click", () => inviteDialog.close());
+
+maProfileBtn.addEventListener("click", () => {
+	const uid = selectedRoomMember?.userId;
+	memberActionDialog.close();
+	if (uid) openPlayerProfileModal(uid);
+});
+
+maFriendBtn.addEventListener("click", async () => {
+	const uname = selectedRoomMember?.username;
+	if (!uname) return;
+	brOnline.playUiSound("click");
+	const res = await brOnline.addFriend(uname);
+	if (!res.ok) {
+		showErrorPopup(res.error || "Could not send friend request.");
+		return;
+	}
+	maFriendBtn.disabled = true;
+	maFriendBtn.textContent = res.accepted ? "Friends ✓" : "Request Sent";
+	showToast(res.accepted ? "Friend added" : "Friend request sent");
+	brOnline.fetchFriends().then(() => renderFriends(brOnline.friendsData));
+});
+
+maKickBtn.addEventListener("click", () => {
+	const mid = selectedRoomMember?.id;
+	brOnline.playUiSound("click");
+	memberActionDialog.close();
+	if (mid) brOnline.kickMember(mid);
+});
 
 profileNicknameForm.addEventListener("submit", async (e) => {
 	e.preventDefault();
@@ -1508,13 +1799,14 @@ profileNicknameForm.addEventListener("submit", async (e) => {
 		showErrorPopup(res.error || "Could not update nickname.");
 		return;
 	}
-	openProfileModal();
+	brOnline.playUiSound("ready");
 	updateAccountAccessUI();
+	showToast("Nickname updated");
 });
 
 logoutBtn.addEventListener("click", async () => {
+	brOnline.playUiSound("click");
 	await brOnline.logoutAccount();
-	profileDialog.close();
 	showAuthGate(false);
 });
 
@@ -1527,6 +1819,7 @@ addFriendForm.addEventListener("submit", async (e) => {
 		showErrorPopup(res.error || "Could not send friend request.");
 		return;
 	}
+	brOnline.playUiSound("ready");
 	addFriendInput.value = "";
 	showToast(res.accepted ? "Friend added" : "Friend request sent");
 	brOnline.fetchFriends().then(() => renderFriends(brOnline.friendsData));
@@ -1534,6 +1827,7 @@ addFriendForm.addEventListener("submit", async (e) => {
 
 // Lobby Play Actions
 createRoomBtn.addEventListener("click", () => {
+	brOnline.playUiSound("open");
 	pendingRequests = [];
 	brOnline.createLobby(brOnline.localName);
 });
@@ -1546,6 +1840,7 @@ joinPinForm.addEventListener("submit", (e) => {
 		showErrorPopup("Enter a 6-digit PIN.");
 		return;
 	}
+	brOnline.playUiSound("click");
 	brOnline.joinByPin(pin, brOnline.localName);
 });
 
@@ -1557,6 +1852,7 @@ pinInput.addEventListener("input", () => {
 // Invite Friend Modal
 async function openInviteModal() {
 	if (!brOnline.user) return;
+	brOnline.playUiSound("open");
 	await brOnline.fetchFriends();
 	const onlineFriends = (brOnline.friendsData.friends || []).filter((f) => f.online);
 	inviteFriendsList.textContent = "";
@@ -1583,6 +1879,7 @@ async function openInviteModal() {
 			btn.className = "btn-primary btn-xs";
 			btn.textContent = "Invite";
 			btn.addEventListener("click", () => {
+				brOnline.playUiSound("click");
 				brOnline.inviteFriend(f.id);
 				inviteDialog.close();
 			});
@@ -1595,6 +1892,7 @@ async function openInviteModal() {
 
 toastAcceptBtn.addEventListener("click", () => {
 	if (pendingInvitePin) {
+		brOnline.playUiSound("click");
 		const pin = pendingInvitePin;
 		toastBanner.hidden = true;
 		pendingInvitePin = "";
@@ -1603,6 +1901,7 @@ toastAcceptBtn.addEventListener("click", () => {
 });
 
 toastDeclineBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
 	toastBanner.hidden = true;
 	pendingInvitePin = "";
 });
@@ -1615,52 +1914,79 @@ copyLinkBtn.addEventListener("click", () => {
 	copyText(url.toString(), copyLinkBtn, "Copy Link");
 });
 
+modeNogradeBtn.addEventListener("click", () => {
+	brOnline.playUiSound("toggle");
+	brOnline.setRanked(false);
+});
+modeRankedBtn.addEventListener("click", () => {
+	brOnline.playUiSound("toggle");
+	brOnline.setRanked(true);
+});
+
 winscoreDec.addEventListener("click", () => {
+	brOnline.playUiSound("toggle");
 	const next = Math.max(1, (brOnline.roomSettings.winScore || 5) - 1);
 	brOnline.updateSettings({ ...brOnline.roomSettings, winScore: next });
 });
 
 winscoreInc.addEventListener("click", () => {
+	brOnline.playUiSound("toggle");
 	const next = Math.min(20, (brOnline.roomSettings.winScore || 5) + 1);
 	brOnline.updateSettings({ ...brOnline.roomSettings, winScore: next });
 });
 
 for (const btn of scorePresetBtns) {
 	btn.addEventListener("click", () => {
+		brOnline.playUiSound("toggle");
 		const val = Number(btn.dataset.score);
 		brOnline.updateSettings({ ...brOnline.roomSettings, winScore: val });
 	});
 }
 
 switchSeatBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
 	brOnline.setSeat(brOnline.mySeat === "spectate" ? "play" : "spectate");
 });
-startMatchBtn.addEventListener("click", () => brOnline.hostStartMatch());
-readyToggleBtn.addEventListener("click", () => brOnline.toggleRoomReady());
+startMatchBtn.addEventListener("click", () => {
+	brOnline.playUiSound("ready");
+	brOnline.hostStartMatch();
+});
+readyToggleBtn.addEventListener("click", () => {
+	brOnline.playUiSound("ready");
+	brOnline.toggleRoomReady();
+});
 
 roomLeaveBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
 	pendingRequests = [];
 	brOnline.leaveLobbyOrMatch();
 	enterLobbyShell();
 });
 
 leaveMatchBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
 	brOnline.leaveLobbyOrMatch();
 	enterLobbyShell();
 });
 
 pauseLeaveBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
 	brOnline.leaveLobbyOrMatch();
 	enterLobbyShell();
 });
 
 rematchBtn.addEventListener("click", () => {
+	brOnline.playUiSound("ready");
 	rematchBtn.disabled = true;
 	brOnline.requestRematch();
 });
 
-backRoomBtn.addEventListener("click", () => brOnline.returnToRoom());
+backRoomBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
+	brOnline.returnToRoom();
+});
 backLobbyBtn.addEventListener("click", () => {
+	brOnline.playUiSound("click");
 	brOnline.leaveLobbyOrMatch();
 	enterLobbyShell();
 });
@@ -1734,6 +2060,7 @@ const uiBridge = {
 		}
 	},
 	addJoinRequest(req) {
+		brOnline.playUiSound("notify");
 		pendingRequests = pendingRequests.filter((r) => r.requestId !== req.requestId);
 		pendingRequests.push(req);
 		renderJoinRequests();
@@ -1768,7 +2095,7 @@ const uiBridge = {
 			}
 		}
 	},
-	enterMatch({ side, isSpectator, localName, myRttMs, oppRttMs, leftRttMs, rightRttMs, fps }) {
+	enterMatch({ side, isSpectator, format, ranked, localName, myRttMs, oppRttMs, leftRttMs, rightRttMs, fps }) {
 		authGate.hidden = true;
 		appShell.hidden = true;
 		closeMatchModals();
@@ -1777,14 +2104,15 @@ const uiBridge = {
 		rematchBtn.textContent = "Rematch (Swap Sides)";
 		gameoverStatus.textContent = "";
 
+		const tagMode = ranked ? "Ranked" : (format || "1v1");
 		if (isSpectator || side === "spectator") {
-			hudRole.textContent = "Spectating";
+			hudRole.textContent = `Spectating · ${tagMode}`;
 			hudRole.className = "hud-pill";
-			hudNet.textContent = `Left ${leftRttMs || 0} ms · Right ${rightRttMs || 0} ms · ${fps || 60} FPS`;
+			hudNet.textContent = `L ${leftRttMs || 0} ms · R ${rightRttMs || 0} ms · ${fps || 60} FPS`;
 			emoteBar.hidden = true;
 		} else {
-			const sideLabel = side === "left" ? "Left (Red)" : "Right (Blue)";
-			hudRole.textContent = localName ? `${localName} · ${sideLabel}` : sideLabel;
+			const sideLabel = side === "left" ? "Left" : "Right";
+			hudRole.textContent = localName ? `${localName} · ${sideLabel} (${tagMode})` : sideLabel;
 			hudRole.className = side === "left" ? "hud-pill team-left" : "hud-pill team-right";
 			hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
 			emoteBar.hidden = false;
@@ -1794,7 +2122,7 @@ const uiBridge = {
 	},
 	updateHud(myRttMs, oppRttMs, fps, isSpectator = false, leftRttMs = 0, rightRttMs = 0) {
 		if (isSpectator) {
-			hudNet.textContent = `Left ${leftRttMs || 0} ms · Right ${rightRttMs || 0} ms · ${fps || 60} FPS`;
+			hudNet.textContent = `L ${leftRttMs || 0} ms · R ${rightRttMs || 0} ms · ${fps || 60} FPS`;
 		} else {
 			hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
 		}
@@ -1809,44 +2137,111 @@ const uiBridge = {
 		if (brOnline.isSpectator) {
 			pauseMessage.textContent = "A player left the tab. Paused until they return...";
 		} else if (remoteAway && !localAway) {
-			pauseMessage.textContent = "Opponent left the tab. Paused until they return...";
+			pauseMessage.textContent = "Another player left the tab. Paused until they return...";
 		} else if (localAway && remoteAway) {
-			pauseMessage.textContent = "Both players away. Paused...";
+			pauseMessage.textContent = "Players away. Paused...";
 		} else {
 			pauseMessage.textContent = "Paused while tab is inactive.";
 		}
 		if (!pauseDialog.open) pauseDialog.showModal();
 	},
-	showGameOver({ winnerSide, winnerName, mySide, isSpectator, isHost, p1Score, p2Score, leftName, rightName }) {
+	showGameOver({ winnerSide, winnerName, ranked, format, mySide, isSpectator, isHost, myUserId, p1Score, p2Score, leftName, rightName, stats, eloResult, rematchTotal = 2 }) {
 		onlineHud.hidden = true;
 		emoteBar.hidden = true;
 		hideNameTags();
 		if (pauseDialog.open) pauseDialog.close();
+
+		gameoverModeBadge.hidden = false;
+		gameoverModeBadge.textContent = ranked ? "Ranked 1v1" : `No-Grade · ${format || "1v1"}`;
 		gameoverScore.textContent = `${leftName} ${p2Score} — ${p1Score} ${rightName}`;
+
+		// Elo summary for Ranked 1v1
+		let myEloSide = null;
+		if (ranked && eloResult) {
+			if (mySide === "left") myEloSide = eloResult.left;
+			else if (mySide === "right") myEloSide = eloResult.right;
+			else if (myUserId && eloResult.left?.userId === myUserId) myEloSide = eloResult.left;
+			else if (myUserId && eloResult.right?.userId === myUserId) myEloSide = eloResult.right;
+		}
+		if (myEloSide) {
+			gameoverEloCard.hidden = false;
+			gameoverEloTransition.textContent = `${myEloSide.before} → ${myEloSide.after}`;
+			const d = myEloSide.delta | 0;
+			gameoverEloDelta.className = `elo-delta-pill ${d >= 0 ? "is-gain" : "is-loss"}`;
+			gameoverEloDelta.textContent = `${d >= 0 ? "+" : ""}${d} Elo`;
+			gameoverEloTier.textContent = myEloSide.tierBefore !== myEloSide.tierAfter
+				? `${myEloSide.tierBefore} → ${myEloSide.tierAfter}`
+				: myEloSide.tierAfter;
+		} else {
+			gameoverEloCard.hidden = true;
+		}
+
+		// 1v1 Stats Summary table (both Ranked & No-Grade)
+		if (format === "1v1" && stats && stats.left && stats.right) {
+			gameoverStatsWrap.hidden = false;
+			statsLeftName.textContent = leftName;
+			statsRightName.textContent = rightName;
+			gameoverStatsRows.textContent = "";
+
+			for (const rowDef of STAT_ROWS_CONFIG) {
+				const rEl = document.createElement("div");
+				rEl.className = "match-stats-row";
+				const lv = document.createElement("span");
+				lv.className = "stats-val-left";
+				lv.textContent = String(stats.left[rowDef.key] | 0);
+				const lbl = document.createElement("span");
+				lbl.className = "stats-label-col";
+				lbl.textContent = rowDef.label;
+				const rv = document.createElement("span");
+				rv.className = "stats-val-right";
+				rv.textContent = String(stats.right[rowDef.key] | 0);
+				rEl.append(lv, lbl, rv);
+				gameoverStatsRows.appendChild(rEl);
+			}
+
+			const psRow = document.createElement("div");
+			psRow.className = "match-stats-row is-ps-row";
+			const lPs = document.createElement("span");
+			lPs.className = "stats-val-left";
+			lPs.textContent = String(stats.left.ps ?? 0);
+			const psLbl = document.createElement("span");
+			psLbl.className = "stats-label-col";
+			psLbl.textContent = "Performance Score";
+			const rPs = document.createElement("span");
+			rPs.className = "stats-val-right";
+			rPs.textContent = String(stats.right.ps ?? 0);
+			psRow.append(lPs, psLbl, rPs);
+			gameoverStatsRows.appendChild(psRow);
+		} else {
+			gameoverStatsWrap.hidden = true;
+		}
 
 		if (isSpectator || mySide === "spectator") {
 			const wName = winnerName || (winnerSide === "left" ? leftName : rightName);
 			gameoverTitle.textContent = `${wName} Wins`;
 			rematchBtn.hidden = true;
 			backRoomBtn.hidden = !isHost;
-			gameoverStatus.textContent = "Waiting for players...";
+			gameoverStatus.textContent = `Waiting for players (0/${rematchTotal})`;
 			if (!gameoverDialog.open) gameoverDialog.showModal();
 			(isHost ? backRoomBtn : backLobbyBtn).focus();
 		} else {
 			const youWon = winnerSide === mySide;
+			brOnline.playUiSound(youWon ? "win" : "lose");
 			gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
 			rematchBtn.hidden = false;
 			rematchBtn.disabled = false;
 			rematchBtn.textContent = "Rematch (Swap Sides)";
 			backRoomBtn.hidden = false;
-			gameoverStatus.textContent = "Both players click Rematch to play again (0/2)";
+			gameoverStatus.textContent = `All players click Rematch to play again (0/${rematchTotal})`;
 			if (!gameoverDialog.open) gameoverDialog.showModal();
 			rematchBtn.focus();
 		}
 	},
-	updateRematchState(localReady, remoteReady, remoteName = "Opponent", isSpectator = false, readyCount = 0) {
+	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false) {
 		if (isSpectator) {
-			gameoverStatus.textContent = readyCount >= 2 ? "2/2 ready · Swapping sides..." : `Players rematch ready (${readyCount}/2)`;
+			gameoverStatus.textContent = readyCount >= totalCount
+				? `${totalCount}/${totalCount} ready · Swapping sides...`
+				: `Players rematch ready (${readyCount}/${totalCount})`;
 			return;
 		}
 		if (localReady) {
@@ -1856,14 +2251,10 @@ const uiBridge = {
 			rematchBtn.disabled = false;
 			rematchBtn.textContent = "Rematch (Swap Sides)";
 		}
-		if (localReady && remoteReady) {
-			gameoverStatus.textContent = "2/2 ready · Swapping sides...";
-		} else if (localReady) {
-			gameoverStatus.textContent = `1/2 ready · Waiting for ${remoteName}...`;
-		} else if (remoteReady) {
-			gameoverStatus.textContent = `${remoteName} wants a rematch (1/2)`;
+		if (readyCount >= totalCount) {
+			gameoverStatus.textContent = `${totalCount}/${totalCount} ready · Swapping sides...`;
 		} else {
-			gameoverStatus.textContent = "Both players click Rematch to play again (0/2)";
+			gameoverStatus.textContent = `Rematch ready (${readyCount}/${totalCount}) · Waiting for others...`;
 		}
 	},
 	onDisconnected(reason) {
@@ -1879,7 +2270,6 @@ brOnline.registerUI(uiBridge);
 showAuthGate(Boolean(brOnline.authToken));
 brOnline.startNetwork();
 
-// Fallback in case server connection takes >3s while restoring session: reveal forms
 setTimeout(() => {
 	if (!authGate.hidden && !gateLoading.hidden) {
 		showAuthGate(false);

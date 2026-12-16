@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const { acquireHeadlessGame, releaseHeadlessGame } = require("./c3-headless");
+const { computePerformanceScore } = require("./db");
 const {
 	MSG_INPUT,
 	MSG_PING,
@@ -14,6 +15,9 @@ const {
 
 const FRAME_MS = 1000 / 60;
 const MAX_SPECTATORS = 6;
+const SEAT_KEYS = ["redFront", "redBack", "blueFront", "blueBack"];
+const RED_SEATS = ["redFront", "redBack"];
+const BLUE_SEATS = ["blueFront", "blueBack"];
 
 const VALID_CHARS = new Set([-1, 0, 1, 2]);
 const VALID_ARMS = new Set([0, 1, 2]);
@@ -21,8 +25,24 @@ const VALID_COURTS = new Set([0, 1, 2, 3]);
 const VALID_BALLS = new Set([-1, 0, 1, 2]);
 const VALID_HOOPS = new Set([-1, 0, 1, 2]);
 
+// Original Construct 3 bonusEvent probabilities
+const CHAR_WEIGHTS = { [-1]: 12, 2: 2, 0: 1, 1: 1 };
+const BALL_WEIGHTS = { [-1]: 3, 0: 1, 1: 1, 2: 1 };
+const HOOP_WEIGHTS = { [-1]: 6, 0: 1, 1: 1, 2: 1 };
+const ARM_WEIGHTS = { 0: 4, 1: 1, 2: 1 };
+const COURT_WEIGHTS = { 0: 2, 1: 1, 2: 1, 3: 1 };
+
 const DEFAULT_SETTINGS = {
 	winScore: 5,
+	chars: [-1, 0, 1, 2],
+	arms: [0, 1, 2],
+	courts: [0, 1, 2, 3],
+	balls: [-1, 0, 1, 2],
+	hoops: [-1, 0, 1, 2]
+};
+
+const RANKED_SETTINGS = {
+	winScore: 10,
 	chars: [-1, 0, 1, 2],
 	arms: [0, 1, 2],
 	courts: [0, 1, 2, 3],
@@ -66,8 +86,19 @@ function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
 	};
 }
 
-function pickFrom(arr) {
-	return arr[crypto.randomInt(0, arr.length)];
+function pickWeighted(arr, weightMap) {
+	if (!arr || arr.length === 0) return undefined;
+	if (arr.length === 1) return arr[0];
+	let total = 0;
+	for (let i = 0; i < arr.length; i++) {
+		total += weightMap[arr[i]] || 1;
+	}
+	let r = crypto.randomInt(0, total);
+	for (let i = 0; i < arr.length; i++) {
+		r -= weightMap[arr[i]] || 1;
+		if (r < 0) return arr[i];
+	}
+	return arr[arr.length - 1];
 }
 
 function sanitizePlayerMeta(raw, fallbackName) {
@@ -81,6 +112,7 @@ function sanitizePlayerMeta(raw, fallbackName) {
 		flag: String(m.flag || "🌐"),
 		device: m.device === "Mobile" ? "Mobile" : "Desktop",
 		rttMs: Math.max(0, Math.min(9999, Number(m.rttMs) || 0)),
+		elo: Number.isFinite(Number(m.elo)) ? Math.round(Number(m.elo)) : 1000,
 		wins: m.wins | 0,
 		losses: m.losses | 0,
 		tier: String(m.tier || "Guest")
@@ -98,13 +130,19 @@ class GameRoom {
 
 		this.hostWs = null;
 		this.members = new Map(); // ws -> member
-		this.playerSlots = [null, null]; // 2 play slots
+		this.seats = {
+			redFront: null,
+			redBack: null,
+			blueFront: null,
+			blueBack: null
+		};
 
 		this.phase = "waiting"; // "waiting" | "room" | "playing" | "gameover"
 		this.closed = false;
 
-		this.settings = sanitizeSettings(DEFAULT_SETTINGS);
-		this.p0Side = "right"; // side for playerSlots[0]; randomized on start, swapped on rematch
+		this.ranked = false;
+		this.customSettings = sanitizeSettings(DEFAULT_SETTINGS);
+		this.swapTeams = false; // false: Red=Left, Blue=Right; true: Blue=Left, Red=Right
 
 		this.pendingRequests = new Map(); // requestId -> { ws, meta, clientCtx, timer }
 
@@ -150,8 +188,50 @@ class GameRoom {
 		return false;
 	}
 
+	getEffectiveSettings() {
+		return this.ranked ? RANKED_SETTINGS : this.customSettings;
+	}
+
+	getSeatedPlayers() {
+		const out = [];
+		for (const k of SEAT_KEYS) {
+			if (this.seats[k]) out.push(this.seats[k]);
+		}
+		return out;
+	}
+
+	getTeamMembers() {
+		const red = RED_SEATS.map((k) => this.seats[k]).filter(Boolean);
+		const blue = BLUE_SEATS.map((k) => this.seats[k]).filter(Boolean);
+		return { red, blue };
+	}
+
 	getPlayerCount() {
-		return (this.playerSlots[0] ? 1 : 0) + (this.playerSlots[1] ? 1 : 0);
+		let count = 0;
+		for (const k of SEAT_KEYS) {
+			if (this.seats[k]) count++;
+		}
+		return count;
+	}
+
+	getMaxPlayers() {
+		return this.ranked ? 2 : 4;
+	}
+
+	getMatchFormat() {
+		const { red, blue } = this.getTeamMembers();
+		if (red.length === 0 || blue.length === 0) return null;
+		if (red.length === 1 && blue.length === 1) return "1v1";
+		if (red.length === 2 && blue.length === 2) return "2v2";
+		return "1v2";
+	}
+
+	getSeatKey(member) {
+		if (!member) return null;
+		for (const k of SEAT_KEYS) {
+			if (this.seats[k] === member) return k;
+		}
+		return null;
 	}
 
 	getSpectators() {
@@ -162,52 +242,107 @@ class GameRoom {
 		return out;
 	}
 
-	getSlotIndex(member) {
-		if (!member) return -1;
-		if (this.playerSlots[0] === member) return 0;
-		if (this.playerSlots[1] === member) return 1;
-		return -1;
-	}
-
 	_getHostMember() {
 		return this.hostWs ? this.members.get(this.hostWs) || null : null;
 	}
 
 	_updatePhaseFromSlots() {
 		if (this.phase === "playing" || this.phase === "gameover") return;
-		this.phase = this.getPlayerCount() >= 2 ? "room" : "waiting";
+		this.phase = this.getMatchFormat() ? "room" : "waiting";
+	}
+
+	_findAutoPlaySeat(isGuest) {
+		const allowedSeats = this.ranked ? ["redFront", "blueFront"] : ["blueFront", "redFront", "blueBack", "redBack"];
+		if (this.ranked && isGuest) return null;
+
+		const { red, blue } = this.getTeamMembers();
+		// Balance teams first
+		if (!this.seats.blueFront && (blue.length <= red.length || !this.seats.redFront)) return "blueFront";
+		if (!this.seats.redFront) return "redFront";
+		if (!this.ranked) {
+			if (blue.length <= red.length && !this.seats.blueBack) return "blueBack";
+			if (!this.seats.redBack) return "redBack";
+			if (!this.seats.blueBack) return "blueBack";
+		}
+		for (const k of allowedSeats) {
+			if (!this.seats[k]) return k;
+		}
+		return null;
 	}
 
 	canStartMatch() {
 		if (this.closed || this.startingMatch) return false;
 		if (this.phase !== "room" && this.phase !== "waiting") return false;
-		const p0 = this.playerSlots[0];
-		const p1 = this.playerSlots[1];
-		if (!p0 || !p1) return false;
-		if (p0.meta?.userId && p0.meta.userId === p1.meta?.userId) return false;
-		for (const p of [p0, p1]) {
+		const fmt = this.getMatchFormat();
+		if (!fmt) return false;
+		if (this.ranked && fmt !== "1v1") return false;
+
+		const seated = this.getSeatedPlayers();
+		const seenUsers = new Set();
+		for (const p of seated) {
+			if (this.ranked && !p.meta?.userId) return false;
+			if (p.meta?.userId) {
+				if (seenUsers.has(p.meta.userId)) return false;
+				seenUsers.add(p.meta.userId);
+			}
 			if (p.ws !== this.hostWs && !p.ready) return false;
 		}
 		return true;
 	}
 
 	_getSidesMap() {
-		const p0 = this.playerSlots[0];
-		const p1 = this.playerSlots[1];
-		const leftM = this.p0Side === "left" ? p0 : p1;
-		const rightM = this.p0Side === "right" ? p0 : p1;
-		return { p0, p1, leftM, rightM };
+		const { red, blue } = this.getTeamMembers();
+		const leftTeam = this.swapTeams ? blue : red;
+		const rightTeam = this.swapTeams ? red : blue;
+
+		const leftIndependent = leftTeam.length === 2;
+		const rightIndependent = rightTeam.length === 2;
+
+		const leftFrontM = leftTeam[0] || null;
+		const leftBackM = leftTeam.length === 2 ? leftTeam[1] : leftFrontM;
+		const rightFrontM = rightTeam[0] || null;
+		const rightBackM = rightTeam.length === 2 ? rightTeam[1] : rightFrontM;
+
+		const leftName = leftTeam.length ? leftTeam.map((m) => m.meta.name).join(" & ") : "Left";
+		const rightName = rightTeam.length ? rightTeam.map((m) => m.meta.name).join(" & ") : "Right";
+
+		return {
+			red,
+			blue,
+			leftTeam,
+			rightTeam,
+			leftIndependent,
+			rightIndependent,
+			leftFrontM,
+			leftBackM,
+			rightFrontM,
+			rightBackM,
+			leftName,
+			rightName
+		};
+	}
+
+	_getCharIndicesForMember(member, sides) {
+		if (!member || member.seat !== "play") return [];
+		const out = [];
+		if (sides.rightFrontM === member) out.push(0);
+		if (sides.rightBackM === member) out.push(1);
+		if (sides.leftFrontM === member) out.push(2);
+		if (sides.leftBackM === member) out.push(3);
+		return out;
 	}
 
 	getSummary() {
 		const hostMeta = this._getHostMember()?.meta || sanitizePlayerMeta({}, "Host");
+		const s = this.getEffectiveSettings();
 		const isCustomized =
-			this.settings.winScore !== 5 ||
-			this.settings.chars.length !== 4 ||
-			this.settings.arms.length !== 3 ||
-			this.settings.courts.length !== 4 ||
-			this.settings.balls.length !== 4 ||
-			this.settings.hoops.length !== 4;
+			!this.ranked &&
+			(s.winScore !== 5 ||
+				s.chars.length !== 4 ||
+				s.arms.length !== 3 ||
+				s.courts.length !== 4 ||
+				s.balls.length !== 4 ||
+				s.hoops.length !== 4);
 		return {
 			pin: this.pin,
 			hostName: hostMeta.name,
@@ -215,12 +350,16 @@ class GameRoom {
 			hostFlag: hostMeta.flag,
 			hostDevice: hostMeta.device,
 			hostTier: hostMeta.tier,
+			hostElo: hostMeta.elo,
 			hostWins: hostMeta.wins,
 			playerCount: this.getPlayerCount(),
+			maxPlayers: this.getMaxPlayers(),
+			format: this.getMatchFormat() || (this.ranked ? "1v1" : "Open"),
+			ranked: this.ranked,
 			spectatorCount: this.getSpectators().length,
 			maxSpectators: MAX_SPECTATORS,
 			status: this.phase,
-			winScore: this.settings.winScore,
+			winScore: s.winScore,
 			customized: isCustomized
 		};
 	}
@@ -236,12 +375,14 @@ class GameRoom {
 			for (const m of this.members.values()) {
 				pings[m.id] = m.meta.rttMs || 0;
 			}
-			const { leftM, rightM } = this._getSidesMap();
+			const { leftTeam, rightTeam } = this._getSidesMap();
+			const leftRttMs = leftTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
+			const rightRttMs = rightTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
 			this._broadcastJson({
 				type: "latency-sync",
 				pings,
-				leftRttMs: leftM?.meta?.rttMs || 0,
-				rightRttMs: rightM?.meta?.rttMs || 0
+				leftRttMs,
+				rightRttMs
 			});
 		}, 1000);
 	}
@@ -273,7 +414,7 @@ class GameRoom {
 		this.hostWs = ws;
 		const member = this._createMember(ws, meta, "play", true);
 		this.members.set(ws, member);
-		this.playerSlots[0] = member;
+		this.seats.redFront = member;
 		this.phase = "waiting";
 		this.touch();
 		this._startLatencySync();
@@ -298,33 +439,46 @@ class GameRoom {
 			return { ok: true, seat: this.members.get(ws).seat };
 		}
 
-		const canPlay =
-			preferredSeat !== "spectate" &&
-			(this.phase === "waiting" || this.phase === "room") &&
-			this.getPlayerCount() < 2;
-
+		const isGuest = !meta?.userId;
+		let seatKey = null;
 		let seat = "spectate";
-		let slotIdx = -1;
-		if (canPlay) {
-			slotIdx = this.playerSlots[0] === null ? 0 : 1;
-			seat = "play";
-		} else {
-			if (this.getSpectators().length >= MAX_SPECTATORS) {
-				return { ok: false, error: "Spectator slots are full." };
+		let notice = "";
+
+		if (preferredSeat !== "spectate" && (this.phase === "waiting" || this.phase === "room")) {
+			if (SEAT_KEYS.includes(preferredSeat) && !this.seats[preferredSeat]) {
+				if (this.ranked && (isGuest || preferredSeat === "redBack" || preferredSeat === "blueBack")) {
+					seatKey = null;
+				} else {
+					seatKey = preferredSeat;
+				}
+			} else {
+				seatKey = this._findAutoPlaySeat(isGuest);
 			}
+			if (seatKey) {
+				seat = "play";
+			} else if (this.ranked && isGuest) {
+				notice = "Guests cannot play Ranked matches. Joined as spectator.";
+			}
+		}
+
+		if (seat === "spectate" && this.getSpectators().length >= MAX_SPECTATORS) {
+			return { ok: false, error: "Spectator slots are full." };
 		}
 
 		const member = this._createMember(ws, meta, seat, false);
 		this.members.set(ws, member);
-		if (seat === "play") {
-			this.playerSlots[slotIdx] = member;
-			if (this.getPlayerCount() >= 2) {
+		if (seat === "play" && seatKey) {
+			this.seats[seatKey] = member;
+			if (this.getPlayerCount() >= this.getMaxPlayers()) {
 				this._rejectAllPendingRequests("Player slots are now full.");
 			}
 		}
 
 		this._updatePhaseFromSlots();
 		this.touch();
+		if (notice) {
+			this._sendJson(ws, { type: "notice", message: notice });
+		}
 		this._broadcastRoomState();
 		this.onStateChange?.();
 
@@ -335,33 +489,41 @@ class GameRoom {
 	}
 
 	_sendLiveMatchToSpectator(member) {
-		const { leftM, rightM } = this._getSidesMap();
+		const sides = this._getSidesMap();
 		const scores = this.headlessGame ? this.headlessGame.getScores() : { p1Score: this.prevP1Score, p2Score: this.prevP2Score };
+		const leftRttMs = sides.leftTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
+		const rightRttMs = sides.rightTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
+		const s = this.getEffectiveSettings();
 		this._sendJson(member.ws, {
 			type: "round-start",
 			roundId: this.roundId,
 			seed: this.currentSeed,
 			p1Score: scores.p1Score | 0,
 			p2Score: scores.p2Score | 0,
-			winScore: this.settings.winScore,
-			hostSide: this.p0Side,
-			leftName: leftM?.meta?.name || "Left",
-			rightName: rightM?.meta?.name || "Right",
-			leftRttMs: leftM?.meta?.rttMs || 0,
-			rightRttMs: rightM?.meta?.rttMs || 0,
+			winScore: s.winScore,
+			ranked: this.ranked,
+			format: this.getMatchFormat() || "1v1",
+			leftName: sides.leftName,
+			rightName: sides.rightName,
+			charNames: [
+				sides.rightFrontM?.meta?.name || "Right",
+				sides.rightBackM?.meta?.name || "Right",
+				sides.leftFrontM?.meta?.name || "Left",
+				sides.leftBackM?.meta?.name || "Left"
+			],
+			leftRttMs,
+			rightRttMs,
 			roundConfig: this.currentRoundConfig,
 			yourSeat: "spectate",
-			yourSide: "spectator"
+			yourSide: "spectator",
+			yourCharIndices: []
 		});
-		const p0 = this.playerSlots[0];
-		const p1 = this.playerSlots[1];
-		if (p0?.away || p1?.away) {
+		const awayNames = this.getSeatedPlayers().filter((p) => p.away).map((p) => p.meta.name);
+		if (awayNames.length > 0) {
 			this._sendJson(member.ws, {
 				type: "tab-pause",
-				p0Away: Boolean(p0?.away),
-				p1Away: Boolean(p1?.away),
-				hostAway: Boolean(p0?.away),
-				guestAway: Boolean(p1?.away)
+				paused: true,
+				awayNames
 			});
 		}
 	}
@@ -370,6 +532,13 @@ class GameRoom {
 		const member = this.members.get(ws);
 		if (!member) return;
 		member.meta = sanitizePlayerMeta({ ...member.meta, ...metaPatch }, member.meta.name);
+		if (this.ranked && !member.meta.userId && member.seat === "play") {
+			const k = this.getSeatKey(member);
+			if (k) this.seats[k] = null;
+			member.seat = "spectate";
+			member.ready = false;
+			this._updatePhaseFromSlots();
+		}
 		this._broadcastRoomState();
 		this.onStateChange?.();
 	}
@@ -394,13 +563,14 @@ class GameRoom {
 		const member = this.members.get(ws);
 		if (!member) return;
 
-		if (targetSeat === "spectate" && member.seat === "play") {
+		if (targetSeat === "spectate") {
+			if (member.seat === "spectate") return;
 			if (this.getSpectators().length >= MAX_SPECTATORS) {
 				this._sendJson(ws, { type: "notice", message: "Spectator slots are full." });
 				return;
 			}
-			const idx = this.getSlotIndex(member);
-			if (idx !== -1) this.playerSlots[idx] = null;
+			const curKey = this.getSeatKey(member);
+			if (curKey) this.seats[curKey] = null;
 			member.seat = "spectate";
 			member.ready = false;
 			member.jump = false;
@@ -410,22 +580,81 @@ class GameRoom {
 			return;
 		}
 
-		if (targetSeat === "play" && member.seat === "spectate") {
-			const openIdx = this.playerSlots.indexOf(null);
-			if (openIdx === -1) {
-				this._sendJson(ws, { type: "notice", message: "Both player slots are full." });
+		let desiredKey = null;
+		if (SEAT_KEYS.includes(targetSeat)) {
+			desiredKey = targetSeat;
+		} else if (targetSeat === "play") {
+			if (member.seat === "play") return;
+			desiredKey = this._findAutoPlaySeat(!member.meta?.userId);
+			if (!desiredKey) {
+				this._sendJson(ws, {
+					type: "notice",
+					message: this.ranked && !member.meta?.userId ? "Guests cannot play Ranked matches." : "All player seats are full."
+				});
 				return;
 			}
-			this.playerSlots[openIdx] = member;
-			member.seat = "play";
-			member.ready = ws === this.hostWs;
-			if (this.getPlayerCount() >= 2) {
-				this._rejectAllPendingRequests("Player slots are now full.");
-			}
-			this._updatePhaseFromSlots();
-			this._broadcastRoomState();
-			this.onStateChange?.();
+		} else {
+			return;
 		}
+
+		if (this.ranked && !member.meta?.userId) {
+			this._sendJson(ws, { type: "notice", message: "Guests cannot play Ranked matches." });
+			return;
+		}
+		if (this.ranked && (desiredKey === "redBack" || desiredKey === "blueBack")) {
+			this._sendJson(ws, { type: "notice", message: "Ranked mode is 1v1 only." });
+			return;
+		}
+		if (this.seats[desiredKey] && this.seats[desiredKey] !== member) {
+			this._sendJson(ws, { type: "notice", message: "That seat is already occupied." });
+			return;
+		}
+
+		const curKey = this.getSeatKey(member);
+		if (curKey === desiredKey) return;
+		if (curKey) this.seats[curKey] = null;
+		this.seats[desiredKey] = member;
+		member.seat = "play";
+		member.ready = ws === this.hostWs ? true : false;
+		if (this.getPlayerCount() >= this.getMaxPlayers()) {
+			this._rejectAllPendingRequests("Player slots are now full.");
+		}
+		this._updatePhaseFromSlots();
+		this._broadcastRoomState();
+		this.onStateChange?.();
+	}
+
+	setRanked(ws, nextRanked) {
+		if (this.closed || ws !== this.hostWs || (this.phase !== "waiting" && this.phase !== "room")) return;
+		const wantRanked = Boolean(nextRanked);
+		if (wantRanked === this.ranked) return;
+
+		if (wantRanked) {
+			const seated = this.getSeatedPlayers();
+			if (seated.some((p) => !p.meta?.userId)) {
+				this._sendJson(ws, { type: "notice", message: "Guests cannot play Ranked matches. Ask guest players to spectate first." });
+				return;
+			}
+			const { red, blue } = this.getTeamMembers();
+			if (red.length > 1 || blue.length > 1) {
+				this._sendJson(ws, { type: "notice", message: "Ranked mode is 1v1 only (max 1 player per team)." });
+				return;
+			}
+			// Normalize any single player sitting in a back seat to the front seat
+			if (!this.seats.redFront && this.seats.redBack) {
+				this.seats.redFront = this.seats.redBack;
+				this.seats.redBack = null;
+			}
+			if (!this.seats.blueFront && this.seats.blueBack) {
+				this.seats.blueFront = this.seats.blueBack;
+				this.seats.blueBack = null;
+			}
+		}
+
+		this.ranked = wantRanked;
+		this._updatePhaseFromSlots();
+		this._broadcastRoomState();
+		this.onStateChange?.();
 	}
 
 	addJoinRequest(ws, meta, clientCtx) {
@@ -435,8 +664,11 @@ class GameRoom {
 		if (meta?.userId && this.hasUserId(meta.userId)) {
 			return { ok: false, error: "You are already in this room on another device." };
 		}
-		if (this.getPlayerCount() >= 2 || (this.phase !== "waiting" && this.phase !== "room")) {
+		if (this.getPlayerCount() >= this.getMaxPlayers() || (this.phase !== "waiting" && this.phase !== "room")) {
 			return { ok: false, error: "Player slots are full. You can spectate instead." };
+		}
+		if (this.ranked && !meta?.userId) {
+			return { ok: false, error: "Guests cannot play Ranked matches. You can spectate instead." };
 		}
 		for (const req of this.pendingRequests.values()) {
 			if (req.ws === ws) {
@@ -516,7 +748,7 @@ class GameRoom {
 		if (
 			this.closed ||
 			req.ws.readyState !== 1 ||
-			this.getPlayerCount() >= 2 ||
+			this.getPlayerCount() >= this.getMaxPlayers() ||
 			(this.phase !== "waiting" && this.phase !== "room")
 		) {
 			this._sendJson(req.ws, {
@@ -588,28 +820,34 @@ class GameRoom {
 		}
 	}
 
-	_serializeMember(m, slotIndex = -1) {
+	_serializeMember(m, seatKey = null) {
 		if (!m) return null;
 		return {
 			id: m.id,
 			...m.meta,
 			isHost: m.ws === this.hostWs,
 			seat: m.seat,
-			slot: slotIndex,
+			seatKey,
 			ready: Boolean(m.ready || m.ws === this.hostWs)
 		};
 	}
 
 	_broadcastRoomState() {
-		const p0 = this._serializeMember(this.playerSlots[0], 0);
-		const p1 = this._serializeMember(this.playerSlots[1], 1);
-		const spectators = this.getSpectators().map((m) => this._serializeMember(m, -1));
+		const seatsOut = {
+			redFront: this._serializeMember(this.seats.redFront, "redFront"),
+			redBack: this._serializeMember(this.seats.redBack, "redBack"),
+			blueFront: this._serializeMember(this.seats.blueFront, "blueFront"),
+			blueBack: this._serializeMember(this.seats.blueBack, "blueBack")
+		};
+		const spectators = this.getSpectators().map((m) => this._serializeMember(m, null));
 		const canStart = this.canStartMatch();
+		const format = this.getMatchFormat();
+		const settings = this.getEffectiveSettings();
 
 		for (const member of this.members.values()) {
 			if (!member.ws || member.ws.readyState !== 1) continue;
 			const isHost = member.ws === this.hostWs;
-			const yourSlot = this.getSlotIndex(member);
+			const yourSeatKey = this.getSeatKey(member);
 			this._sendJson(member.ws, {
 				type: "room-state",
 				pin: this.pin,
@@ -618,21 +856,31 @@ class GameRoom {
 				yourRole: isHost ? "host" : (member.seat === "spectate" ? "spectator" : "guest"),
 				yourId: member.id,
 				yourSeat: member.seat,
-				yourSlot,
+				yourSeatKey,
 				yourReady: Boolean(member.ready || isHost),
-				players: [p0, p1],
+				ranked: this.ranked,
+				format,
+				maxPlayers: this.getMaxPlayers(),
+				seats: seatsOut,
 				spectators,
 				maxSpectators: MAX_SPECTATORS,
 				canStart,
-				settings: this.settings
+				settings
 			});
 		}
 	}
 
 	_syncInputs() {
 		if (!this.headlessGame) return;
-		const { leftM, rightM } = this._getSidesMap();
-		this.headlessGame.setInputs(Boolean(rightM?.jump), Boolean(leftM?.jump));
+		const sides = this._getSidesMap();
+		const rightFront = Boolean(sides.rightFrontM?.jump);
+		const rightBack = Boolean(sides.rightBackM?.jump);
+		const leftFront = Boolean(sides.leftFrontM?.jump);
+		const leftBack = Boolean(sides.leftBackM?.jump);
+		this.headlessGame.setInputs(rightFront, rightBack, leftFront, leftBack, {
+			rightIndependent: sides.rightIndependent,
+			leftIndependent: sides.leftIndependent
+		});
 	}
 
 	handleBinaryMessage(ws, data) {
@@ -658,10 +906,8 @@ class GameRoom {
 		}
 
 		if (msgType === MSG_INPUT && buf.byteLength >= 8) {
-			if (this.phase !== "playing" || member.seat !== "play") return;
-			const p0 = this.playerSlots[0];
-			const p1 = this.playerSlots[1];
-			if ((member !== p0 && member !== p1) || p0?.away || p1?.away) return;
+			if (this.phase !== "playing" || member.seat !== "play" || !this.getSeatKey(member)) return;
+			if (this.getSeatedPlayers().some((p) => p.away)) return;
 
 			const pkt = decodeInputBuffer(buf);
 			if (!pkt) return;
@@ -682,9 +928,18 @@ class GameRoom {
 		this.touch();
 
 		if (msg.type === "update-settings" && isHost && (this.phase === "waiting" || this.phase === "room")) {
-			this.settings = sanitizeSettings(msg.settings, this.settings);
+			if (this.ranked) {
+				this._sendJson(ws, { type: "notice", message: "Settings are locked to First to 10 in Ranked mode." });
+				return;
+			}
+			this.customSettings = sanitizeSettings(msg.settings, this.customSettings);
 			this._broadcastRoomState();
 			this.onStateChange?.();
+			return;
+		}
+
+		if (msg.type === "set-ranked" && isHost && (this.phase === "waiting" || this.phase === "room")) {
+			this.setRanked(ws, Boolean(msg.ranked));
 			return;
 		}
 
@@ -694,8 +949,7 @@ class GameRoom {
 		}
 
 		if (msg.type === "set-seat" && (this.phase === "waiting" || this.phase === "room")) {
-			const seat = msg.seat === "spectate" ? "spectate" : "play";
-			this.setSeat(ws, seat);
+			this.setSeat(ws, String(msg.seat || "spectate"));
 			return;
 		}
 
@@ -708,14 +962,12 @@ class GameRoom {
 						break;
 					}
 				}
-			} else if (this.playerSlots[1] && this.playerSlots[1] !== member) {
-				target = this.playerSlots[1];
 			}
 			if (!target || target.ws === this.hostWs) return;
 
 			const kickedWs = target.ws;
-			const slotIdx = this.getSlotIndex(target);
-			if (slotIdx !== -1) this.playerSlots[slotIdx] = null;
+			const seatKey = this.getSeatKey(target);
+			if (seatKey) this.seats[seatKey] = null;
 			this.members.delete(kickedWs);
 			this.onDetachSocket?.(kickedWs);
 			this._sendJson(kickedWs, {
@@ -735,14 +987,16 @@ class GameRoom {
 		}
 
 		if (msg.type === "start-match" && isHost && (this.phase === "room" || this.phase === "waiting")) {
-			const p0 = this.playerSlots[0];
-			const p1 = this.playerSlots[1];
-			if (!p0 || !p1) {
-				this._sendJson(ws, { type: "notice", message: "Need 2 players to start." });
+			if (!this.getMatchFormat()) {
+				this._sendJson(ws, { type: "notice", message: "Need at least 1 player on both Red and Blue teams." });
 				return;
 			}
-			if (p0.meta?.userId && p0.meta.userId === p1.meta?.userId) {
-				this._sendJson(ws, { type: "notice", message: "Same account cannot play both sides." });
+			if (this.ranked && this.getMatchFormat() !== "1v1") {
+				this._sendJson(ws, { type: "notice", message: "Ranked matches are 1v1 only." });
+				return;
+			}
+			if (this.ranked && this.getSeatedPlayers().some((p) => !p.meta?.userId)) {
+				this._sendJson(ws, { type: "notice", message: "Guests cannot play Ranked matches." });
 				return;
 			}
 			if (!this.canStartMatch()) {
@@ -754,19 +1008,17 @@ class GameRoom {
 		}
 
 		if (msg.type === "rematch-vote" && this.phase === "gameover") {
-			if (member.seat !== "play" || this.getPlayerCount() < 2) return;
+			if (member.seat !== "play" || !this.getMatchFormat()) return;
 			member.rematchReady = true;
-			const p0 = this.playerSlots[0];
-			const p1 = this.playerSlots[1];
+			const seated = this.getSeatedPlayers();
+			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 			this._broadcastJson({
 				type: "rematch-state",
-				p0Ready: Boolean(p0?.rematchReady),
-				p1Ready: Boolean(p1?.rematchReady),
-				p0Id: p0?.id || "",
-				p1Id: p1?.id || "",
-				readyCount: (p0?.rematchReady ? 1 : 0) + (p1?.rematchReady ? 1 : 0)
+				readyIds,
+				readyCount: readyIds.length,
+				totalCount: seated.length
 			});
-			if (p0?.rematchReady && p1?.rematchReady && !this.startingMatch) {
+			if (seated.length >= 2 && readyIds.length === seated.length && !this.startingMatch) {
 				await this._startMatch(true);
 			}
 			return;
@@ -784,11 +1036,14 @@ class GameRoom {
 			const now = Date.now();
 			if (now - (member.lastEmoteMs || 0) < 700) return;
 			member.lastEmoteMs = now;
-			const { leftM } = this._getSidesMap();
-			const side = member === leftM ? "left" : "right";
+			const sides = this._getSidesMap();
+			const charIndices = this._getCharIndicesForMember(member, sides);
+			if (charIndices.length === 0) return;
+			const side = charIndices[0] < 2 ? "right" : "left";
 			this._broadcastJson({
 				type: "emote",
 				side,
+				charIndices,
 				emoji
 			});
 			return;
@@ -796,21 +1051,18 @@ class GameRoom {
 
 		if (msg.type === "player-away" && this.phase === "playing" && member.seat === "play") {
 			member.away = Boolean(msg.away);
-			const p0 = this.playerSlots[0];
-			const p1 = this.playerSlots[1];
-			const paused = Boolean(p0?.away || p1?.away);
+			const seated = this.getSeatedPlayers();
+			const awayNames = seated.filter((p) => p.away).map((p) => p.meta.name);
+			const paused = awayNames.length > 0;
 			if (paused) {
-				if (p0) p0.jump = false;
-				if (p1) p1.jump = false;
+				for (const p of seated) p.jump = false;
 				this._syncInputs();
 			}
 			this.headlessGame?.setPaused(paused);
 			this._broadcastJson({
 				type: "tab-pause",
-				p0Away: Boolean(p0?.away),
-				p1Away: Boolean(p1?.away),
-				hostAway: Boolean(p0?.away),
-				guestAway: Boolean(p1?.away)
+				paused,
+				awayNames
 			});
 			if (!paused) {
 				this.nextFrameMs = performance.now() + FRAME_MS;
@@ -841,7 +1093,7 @@ class GameRoom {
 	}
 
 	_rollRoundConfig(isFirstRound) {
-		const s = this.settings;
+		const s = this.getEffectiveSettings();
 		const isFullDefault =
 			s.chars.length === 4 &&
 			s.arms.length === 3 &&
@@ -859,17 +1111,42 @@ class GameRoom {
 			};
 		}
 
-		const rndChar = pickFrom(s.chars);
-		const rndBall = pickFrom(s.balls);
-		let hoopPool = s.hoops;
-		if (rndBall === 0 && hoopPool.length > 1 && hoopPool.includes(0)) {
-			const filtered = hoopPool.filter((h) => h !== 0);
-			if (filtered.length > 0) hoopPool = filtered;
+		const prev = this.currentRoundConfig;
+		const hasVariety =
+			s.chars.length > 1 ||
+			s.arms.length > 1 ||
+			s.courts.length > 1 ||
+			s.balls.length > 1 ||
+			s.hoops.length > 1;
+
+		let cfg = null;
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const rndChar = pickWeighted(s.chars, CHAR_WEIGHTS);
+			const rndBall = pickWeighted(s.balls, BALL_WEIGHTS);
+			let hoopPool = s.hoops;
+			if (rndBall === 0 && hoopPool.length > 1 && hoopPool.includes(0)) {
+				const filtered = hoopPool.filter((h) => h !== 0);
+				if (filtered.length > 0) hoopPool = filtered;
+			}
+			const rndGoal = pickWeighted(hoopPool, HOOP_WEIGHTS);
+			const rndPlace = pickWeighted(s.courts, COURT_WEIGHTS);
+			const rndArm = pickWeighted(s.arms, ARM_WEIGHTS);
+			cfg = { rndChar, rndBall, rndGoal, rndPlace, rndArm };
+
+			if (!prev || !hasVariety) break;
+			const identicalAll =
+				cfg.rndChar === prev.rndChar &&
+				cfg.rndBall === prev.rndBall &&
+				cfg.rndGoal === prev.rndGoal &&
+				cfg.rndPlace === prev.rndPlace &&
+				cfg.rndArm === prev.rndArm;
+			const identicalVisible =
+				cfg.rndChar === prev.rndChar &&
+				cfg.rndBall === prev.rndBall &&
+				cfg.rndPlace === prev.rndPlace;
+			if (!identicalAll && !identicalVisible) break;
 		}
-		const rndGoal = pickFrom(hoopPool);
-		const rndPlace = pickFrom(s.courts);
-		const rndArm = pickFrom(s.arms);
-		return { rndChar, rndBall, rndGoal, rndPlace, rndArm };
+		return cfg;
 	}
 
 	async _startMatch(isRematch = false) {
@@ -883,17 +1160,18 @@ class GameRoom {
 					}
 				});
 			}
-			const p0 = this.playerSlots[0];
-			const p1 = this.playerSlots[1];
-			if (this.closed || !p0 || !p1) {
+			const format = this.getMatchFormat();
+			if (this.closed || !format || (this.ranked && format !== "1v1")) {
 				this._destroyHeadless();
 				return;
 			}
 
 			if (isRematch) {
-				this.p0Side = this.p0Side === "left" ? "right" : "left";
+				this.swapTeams = !this.swapTeams;
+			} else if (format === "1v1") {
+				this.swapTeams = crypto.randomInt(0, 2) === 1;
 			} else {
-				this.p0Side = crypto.randomInt(0, 2) === 0 ? "left" : "right";
+				this.swapTeams = false;
 			}
 
 			this.phase = "playing";
@@ -904,7 +1182,7 @@ class GameRoom {
 				m.jump = false;
 				m.seq = -1;
 			}
-			this.headlessGame.setInputs(false, false);
+			this._syncInputs();
 			this.headlessGame.setPaused(false);
 
 			this.prevP1Score = 0;
@@ -945,28 +1223,42 @@ class GameRoom {
 
 		this.headlessGame.startRound(this.roundId, seed, resetScores, roundConfig);
 		const scores = resetScores ? { p1Score: 0, p2Score: 0 } : { p1Score: this.prevP1Score, p2Score: this.prevP2Score };
-
-		const { leftM, rightM } = this._getSidesMap();
-		const leftName = leftM?.meta?.name || "Left";
-		const rightName = rightM?.meta?.name || "Right";
+		const sides = this._getSidesMap();
+		const s = this.getEffectiveSettings();
+		const format = this.getMatchFormat() || "1v1";
+		const leftRttMs = sides.leftTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
+		const rightRttMs = sides.rightTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
+		const charNames = [
+			sides.rightFrontM?.meta?.name || "Right",
+			sides.rightBackM?.meta?.name || "Right",
+			sides.leftFrontM?.meta?.name || "Left",
+			sides.leftBackM?.meta?.name || "Left"
+		];
 
 		for (const member of this.members.values()) {
-			const yourSide = member === leftM ? "left" : (member === rightM ? "right" : "spectator");
+			const charIndices = this._getCharIndicesForMember(member, sides);
+			const yourSide =
+				charIndices.length === 0
+					? "spectator"
+					: (charIndices[0] < 2 ? "right" : "left");
 			this._sendJson(member.ws, {
 				type: "round-start",
 				roundId: this.roundId,
 				seed,
 				p1Score: scores.p1Score,
 				p2Score: scores.p2Score,
-				winScore: this.settings.winScore,
-				hostSide: this.p0Side,
-				leftName,
-				rightName,
-				leftRttMs: leftM?.meta?.rttMs || 0,
-				rightRttMs: rightM?.meta?.rttMs || 0,
+				winScore: s.winScore,
+				ranked: this.ranked,
+				format,
+				leftName: sides.leftName,
+				rightName: sides.rightName,
+				charNames,
+				leftRttMs,
+				rightRttMs,
 				roundConfig,
 				yourSeat: member.seat,
-				yourSide
+				yourSide,
+				yourCharIndices: charIndices
 			});
 		}
 	}
@@ -974,7 +1266,7 @@ class GameRoom {
 	_startLoop() {
 		this._stopLoop();
 		this.nextFrameMs = performance.now() + FRAME_MS;
-		const winScore = this.settings.winScore;
+		const winScore = this.getEffectiveSettings().winScore;
 
 		const tickStep = async () => {
 			this.loopTimer = null;
@@ -983,8 +1275,8 @@ class GameRoom {
 
 			try {
 				const now = performance.now();
-				const { p0, p1, leftM, rightM } = this._getSidesMap();
-				if (!p0?.away && !p1?.away) {
+				const anyAway = this.getSeatedPlayers().some((p) => p.away);
+				if (!anyAway) {
 					this._syncInputs();
 					this.simTickCount++;
 					await this.headlessGame.stepTick();
@@ -1012,8 +1304,36 @@ class GameRoom {
 								this.matchOverSent = true;
 								const winner = scores.p1Score >= winScore ? 1 : 2; // 1 = right (p1), 2 = left (p2)
 								const winnerSide = winner === 1 ? "right" : "left";
-								const winnerMember = winnerSide === "left" ? leftM : rightM;
-								const winnerName = winnerMember?.meta?.name || (winnerSide === "left" ? "Left" : "Right");
+								const sides = this._getSidesMap();
+								const winnerName = winnerSide === "left" ? sides.leftName : sides.rightName;
+								const format = this.getMatchFormat() || "1v1";
+
+								const rawStats = format === "1v1" ? this.headlessGame.getMatchStats?.() : null;
+								const statsSummary = rawStats
+									? {
+										left: { ...rawStats.left, ps: computePerformanceScore(rawStats.left) },
+										right: { ...rawStats.right, ps: computePerformanceScore(rawStats.right) }
+									}
+									: null;
+
+								let eloResult = null;
+								const isRanked1v1 = this.ranked && format === "1v1" && sides.leftFrontM?.meta?.userId && sides.rightFrontM?.meta?.userId;
+								if (isRanked1v1 && this.onMatchComplete) {
+									const recorded = this.onMatchComplete({
+										leftUserId: sides.leftFrontM.meta.userId,
+										leftName: sides.leftName,
+										rightUserId: sides.rightFrontM.meta.userId,
+										rightName: sides.rightName,
+										leftScore: scores.p2Score | 0,
+										rightScore: scores.p1Score | 0,
+										winnerSide,
+										winScore,
+										forfeit: false,
+										leftStats: rawStats?.left || null,
+										rightStats: rawStats?.right || null
+									});
+									if (recorded?.eloResult) eloResult = recorded.eloResult;
+								}
 
 								this.phase = "gameover";
 								for (const m of this.members.values()) {
@@ -1022,29 +1342,20 @@ class GameRoom {
 								}
 								this._stopLoop();
 
-								this.onMatchComplete?.({
-									leftUserId: leftM?.meta?.userId || null,
-									leftName: leftM?.meta?.name || "Left",
-									rightUserId: rightM?.meta?.userId || null,
-									rightName: rightM?.meta?.name || "Right",
-									leftScore: scores.p2Score | 0,
-									rightScore: scores.p1Score | 0,
-									winnerSide,
-									winScore,
-									forfeit: false
-								});
-
 								this._broadcastJson({
 									type: "match-over",
 									winner,
 									winnerSide,
 									winnerName,
-									hostSide: this.p0Side,
-									leftName: leftM?.meta?.name || "Left",
-									rightName: rightM?.meta?.name || "Right",
+									ranked: Boolean(isRanked1v1),
+									format,
+									leftName: sides.leftName,
+									rightName: sides.rightName,
 									p1Score: scores.p1Score,
 									p2Score: scores.p2Score,
-									winScore
+									winScore,
+									stats: statsSummary,
+									eloResult
 								});
 								this.onStateChange?.();
 								return;
@@ -1118,10 +1429,9 @@ class GameRoom {
 		if (!member) return;
 
 		const isHost = ws === this.hostWs;
-		const slotIdx = this.getSlotIndex(member);
-		const wasActivePlayer = member.seat === "play" && slotIdx !== -1;
+		const seatKey = this.getSeatKey(member);
+		const wasActivePlayer = member.seat === "play" && Boolean(seatKey);
 
-		// Spectator leaving (never forfeits; only closes room if host was spectating)
 		if (!wasActivePlayer) {
 			this.members.delete(ws);
 			this.onDetachSocket?.(ws);
@@ -1143,7 +1453,7 @@ class GameRoom {
 			return;
 		}
 
-		// Active player left during live match -> forfeit loss if score is not 0-0
+		// Active player left during live match -> forfeit loss ONLY for Ranked 1v1 if score != 0-0
 		let forfeitMsg = "";
 		if (this.phase === "playing" && !this.matchOverSent) {
 			const scores = this.headlessGame
@@ -1152,26 +1462,36 @@ class GameRoom {
 			const p1Score = scores.p1Score | 0; // Right
 			const p2Score = scores.p2Score | 0; // Left
 			const hasScored = p1Score > 0 || p2Score > 0;
-			const otherPlayer = slotIdx === 0 ? this.playerSlots[1] : this.playerSlots[0];
-			const { leftM, rightM } = this._getSidesMap();
+			const format = this.getMatchFormat();
+			const sides = this._getSidesMap();
 
-			if (hasScored && otherPlayer) {
-				this.matchOverSent = true;
-				const winnerSide = otherPlayer === leftM ? "left" : "right";
-				this.onMatchComplete?.({
-					leftUserId: leftM?.meta?.userId || null,
-					leftName: leftM?.meta?.name || "Left",
-					rightUserId: rightM?.meta?.userId || null,
-					rightName: rightM?.meta?.name || "Right",
-					leftScore: p2Score,
-					rightScore: p1Score,
-					winnerSide,
-					winScore: this.settings.winScore,
-					forfeit: true
-				});
-				forfeitMsg = `${member.meta.name} left (${p2Score}–${p1Score}). ${otherPlayer.meta.name} wins by forfeit!`;
+			if (this.ranked && format === "1v1") {
+				const otherPlayer = member === sides.leftFrontM ? sides.rightFrontM : sides.leftFrontM;
+				if (hasScored && otherPlayer && sides.leftFrontM?.meta?.userId && sides.rightFrontM?.meta?.userId) {
+					this.matchOverSent = true;
+					const winnerSide = otherPlayer === sides.leftFrontM ? "left" : "right";
+					const rawStats = this.headlessGame?.getMatchStats?.() || null;
+					const recorded = this.onMatchComplete?.({
+						leftUserId: sides.leftFrontM.meta.userId,
+						leftName: sides.leftName,
+						rightUserId: sides.rightFrontM.meta.userId,
+						rightName: sides.rightName,
+						leftScore: p2Score,
+						rightScore: p1Score,
+						winnerSide,
+						winScore: RANKED_SETTINGS.winScore,
+						forfeit: true,
+						leftStats: rawStats?.left || null,
+						rightStats: rawStats?.right || null
+					});
+					const eloInfo = recorded?.eloResult;
+					const wDelta = winnerSide === "left" ? eloInfo?.left?.delta : eloInfo?.right?.delta;
+					forfeitMsg = `${member.meta.name} left (${p2Score}–${p1Score}). ${otherPlayer.meta.name} wins by forfeit${Number.isFinite(wDelta) ? ` (+${wDelta} Elo)` : ""}!`;
+				} else {
+					forfeitMsg = `${member.meta.name} left at 0–0. Ranked match not counted.`;
+				}
 			} else {
-				forfeitMsg = `${member.meta.name} left at 0–0. Match not counted.`;
+				forfeitMsg = `${member.meta.name} left the match.`;
 			}
 		}
 
@@ -1181,7 +1501,7 @@ class GameRoom {
 			this._destroyHeadless();
 		}
 
-		this.playerSlots[slotIdx] = null;
+		this.seats[seatKey] = null;
 		this.members.delete(ws);
 		this.onDetachSocket?.(ws);
 
@@ -1195,12 +1515,11 @@ class GameRoom {
 				});
 			}
 			this.members.clear();
-			this.playerSlots = [null, null];
+			this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
 			this.close();
 			return;
 		}
 
-		// Non-host player left: remaining members return cleanly to room
 		this.phase = "waiting";
 		for (const m of this.members.values()) {
 			m.ready = m.seat === "play" && m.ws === this.hostWs;
@@ -1232,7 +1551,7 @@ class GameRoom {
 			this.onDetachSocket?.(ws);
 		}
 		this.members.clear();
-		this.playerSlots = [null, null];
+		this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
 		this.hostWs = null;
 		this.onClose?.(this.pin);
 	}
@@ -1241,6 +1560,9 @@ class GameRoom {
 module.exports = {
 	GameRoom,
 	MAX_SPECTATORS,
+	SEAT_KEYS,
+	DEFAULT_SETTINGS,
+	RANKED_SETTINGS,
 	sanitizeName,
 	sanitizeSettings,
 	ALLOWED_EMOTES

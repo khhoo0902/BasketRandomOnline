@@ -221,6 +221,7 @@ function buildPlayerMeta(ctx, explicitName = "") {
 		flag: ctx.flag || "🌐",
 		device: ctx.device === "Mobile" ? "Mobile" : "Desktop",
 		rttMs: ctx.rttMs || 0,
+		elo: user ? user.elo : 1000,
 		wins: user ? user.wins : 0,
 		losses: user ? user.losses : 0,
 		tier: user ? user.tier : "Guest"
@@ -362,6 +363,17 @@ async function handleApiRequest(req, res, urlPath) {
 			}
 			const history = db.getUserHistory(authedUser.id, 30);
 			sendJsonResponse(res, 200, { ok: true, history });
+			return;
+		}
+
+		if (urlPath.startsWith("/api/users/") && urlPath.endsWith("/profile") && req.method === "GET") {
+			const targetId = decodeURIComponent(urlPath.slice("/api/users/".length, -"/profile".length));
+			const profile = db.getUserProfile(targetId, authedUser?.id || null, getUserPresence);
+			if (!profile) {
+				sendJsonResponse(res, 404, { ok: false, error: "Player profile not found." });
+				return;
+			}
+			sendJsonResponse(res, 200, { ok: true, ...profile });
 			return;
 		}
 
@@ -528,7 +540,7 @@ function createManagedRoom(pin) {
 		},
 		onMatchComplete: (info) => {
 			const winnerUserId = info.winnerSide === "left" ? info.leftUserId : info.rightUserId;
-			db.recordMatch({
+			const recorded = db.recordMatch({
 				leftUserId: info.leftUserId,
 				leftName: info.leftName,
 				rightUserId: info.rightUserId,
@@ -538,7 +550,9 @@ function createManagedRoom(pin) {
 				winnerUserId,
 				winnerSide: info.winnerSide,
 				winScore: info.winScore,
-				forfeit: Boolean(info.forfeit)
+				forfeit: Boolean(info.forfeit),
+				leftStats: info.leftStats || null,
+				rightStats: info.rightStats || null
 			});
 
 			const uids = new Set([info.leftUserId, info.rightUserId].filter(Boolean));
@@ -546,6 +560,7 @@ function createManagedRoom(pin) {
 				const updated = db.getPublicUser(uid);
 				if (!updated) continue;
 				room.syncUserMeta(uid, {
+					elo: updated.elo,
 					wins: updated.wins,
 					losses: updated.losses,
 					tier: updated.tier,
@@ -559,6 +574,7 @@ function createManagedRoom(pin) {
 				}
 				notifyFriendsOfUser(uid);
 			}
+			return recorded;
 		}
 	});
 	return room;
@@ -824,7 +840,7 @@ wss.on("connection", (ws, req) => {
 				return;
 			}
 			const room = ctx.attachedRoom;
-			if (!room || room.closed || (room.getPlayerCount() >= 2 && room.getSpectators().length >= MAX_SPECTATORS)) {
+			if (!room || room.closed || (room.getPlayerCount() >= room.getMaxPlayers() && room.getSpectators().length >= MAX_SPECTATORS)) {
 				sendWsJson(ws, { type: "notice", message: "Room is full." });
 				return;
 			}

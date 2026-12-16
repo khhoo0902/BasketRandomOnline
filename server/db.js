@@ -10,45 +10,149 @@ const scryptAsync = util.promisify(crypto.scrypt);
 const DEFAULT_DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "db.json");
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MATCHES = 2000;
+const SCHEMA_VERSION = 2;
+const DEFAULT_ELO = 1000;
+const ELO_FLOOR = 100;
 
-const TIERS = [
-	{ minWins: 60, name: "Master" },
-	{ minWins: 40, name: "Diamond" },
-	{ minWins: 25, name: "Platinum" },
-	{ minWins: 15, name: "Gold" },
-	{ minWins: 8, name: "Silver" },
-	{ minWins: 3, name: "Bronze" },
-	{ minWins: 0, name: "Rookie" }
+const ELO_TIERS = [
+	{ minElo: 1800, maxElo: null, name: "Master" },
+	{ minElo: 1700, maxElo: 1799, name: "Immortal" },
+	{ minElo: 1600, maxElo: 1699, name: "Ascendant" },
+	{ minElo: 1500, maxElo: 1599, name: "Diamond" },
+	{ minElo: 1400, maxElo: 1499, name: "Platinum" },
+	{ minElo: 1300, maxElo: 1399, name: "Gold" },
+	{ minElo: 1200, maxElo: 1299, name: "Silver" },
+	{ minElo: 1100, maxElo: 1199, name: "Bronze" },
+	{ minElo: 1000, maxElo: 1099, name: "Iron" },
+	{ minElo: 0, maxElo: 999, name: "Rookie" }
 ];
 
-const TIERS_ASC = [...TIERS].reverse();
+const ELO_TIERS_ASC = [...ELO_TIERS].reverse();
 
-function getTier(wins) {
-	const w = Math.max(0, wins | 0);
-	for (const tier of TIERS) {
-		if (w >= tier.minWins) return tier.name;
+const STAT_WEIGHTS = {
+	longGoals: 1.5,
+	shortGoals: 1.0,
+	assists: 0.75,
+	steals: 0.35,
+	rebounds: 0.25,
+	turnovers: -0.35
+};
+
+function emptyStats() {
+	return {
+		longGoals: 0,
+		shortGoals: 0,
+		rebounds: 0,
+		assists: 0,
+		steals: 0,
+		turnovers: 0
+	};
+}
+
+function normalizeStats(raw) {
+	const s = raw && typeof raw === "object" ? raw : {};
+	return {
+		longGoals: Math.max(0, s.longGoals | 0),
+		shortGoals: Math.max(0, s.shortGoals | 0),
+		rebounds: Math.max(0, s.rebounds | 0),
+		assists: Math.max(0, s.assists | 0),
+		steals: Math.max(0, s.steals | 0),
+		turnovers: Math.max(0, s.turnovers | 0)
+	};
+}
+
+function computePerformanceScore(raw) {
+	const s = normalizeStats(raw);
+	const ps =
+		s.longGoals * STAT_WEIGHTS.longGoals +
+		s.shortGoals * STAT_WEIGHTS.shortGoals +
+		s.assists * STAT_WEIGHTS.assists +
+		s.steals * STAT_WEIGHTS.steals +
+		s.rebounds * STAT_WEIGHTS.rebounds +
+		s.turnovers * STAT_WEIGHTS.turnovers;
+	return Math.round(ps * 100) / 100;
+}
+
+function getKFactorForElo(elo) {
+	const r = Number.isFinite(elo) ? elo : DEFAULT_ELO;
+	if (r < 1200) return 36;
+	if (r < 1500) return 28;
+	if (r < 1700) return 22;
+	return 18;
+}
+
+function getTierByElo(elo) {
+	const r = Math.max(ELO_FLOOR, Number.isFinite(elo) ? Math.round(elo) : DEFAULT_ELO);
+	for (const tier of ELO_TIERS) {
+		if (r >= tier.minElo) return tier.name;
 	}
 	return "Rookie";
 }
 
-function getTierProgress(wins) {
-	const w = Math.max(0, wins | 0);
+function getEloTierProgress(elo) {
+	const r = Math.max(ELO_FLOOR, Number.isFinite(elo) ? Math.round(elo) : DEFAULT_ELO);
 	let currentIdx = 0;
-	for (let i = 0; i < TIERS_ASC.length; i++) {
-		if (w >= TIERS_ASC[i].minWins) currentIdx = i;
+	for (let i = 0; i < ELO_TIERS_ASC.length; i++) {
+		if (r >= ELO_TIERS_ASC[i].minElo) currentIdx = i;
 	}
-	const cur = TIERS_ASC[currentIdx];
-	const next = currentIdx + 1 < TIERS_ASC.length ? TIERS_ASC[currentIdx + 1] : null;
+	const cur = ELO_TIERS_ASC[currentIdx];
+	const next = currentIdx + 1 < ELO_TIERS_ASC.length ? ELO_TIERS_ASC[currentIdx + 1] : null;
 	return {
 		name: cur.name,
-		minWins: cur.minWins,
+		minElo: cur.minElo,
 		nextTier: next
 			? {
 				name: next.name,
-				minWins: next.minWins,
-				winsNeeded: Math.max(0, next.minWins - w)
+				minElo: next.minElo,
+				eloNeeded: Math.max(0, next.minElo - r)
 			}
 			: null
+	};
+}
+
+function calculateEloDelta({ winnerElo = DEFAULT_ELO, loserElo = DEFAULT_ELO, winnerStats = null, loserStats = null, forfeit = false }) {
+	const rW = Math.max(ELO_FLOOR, Number.isFinite(winnerElo) ? Math.round(winnerElo) : DEFAULT_ELO);
+	const rL = Math.max(ELO_FLOOR, Number.isFinite(loserElo) ? Math.round(loserElo) : DEFAULT_ELO);
+
+	const expectedW = 1 / (1 + Math.pow(10, (rL - rW) / 400));
+	const expectedL = 1 - expectedW;
+
+	const kW = getKFactorForElo(rW);
+	const kL = getKFactorForElo(rL);
+
+	const baseW = kW * (1 - expectedW);
+	const baseL = kL * (0 - expectedL);
+
+	const psW = computePerformanceScore(winnerStats);
+	const psL = computePerformanceScore(loserStats);
+
+	let deltaW;
+	let deltaL;
+
+	if (forfeit) {
+		deltaW = Math.max(3, Math.round(baseW));
+		deltaL = Math.min(-3, Math.round(baseL * 1.15));
+	} else {
+		const dW = Math.tanh((psW - psL) / 10);
+		const dL = -dW;
+		const multW = dW >= 0 ? 1 + 0.4 * dW : 1 + 0.2 * dW;
+		const multL = dL >= 0 ? 1 - 0.25 * dL : 1 - 0.35 * dL;
+		deltaW = Math.max(3, Math.round(baseW * multW));
+		deltaL = Math.min(-3, Math.round(baseL * multL));
+	}
+
+	const newWinnerElo = Math.max(ELO_FLOOR, rW + deltaW);
+	const newLoserElo = Math.max(ELO_FLOOR, rL + deltaL);
+
+	return {
+		winnerBefore: rW,
+		winnerAfter: newWinnerElo,
+		winnerDelta: newWinnerElo - rW,
+		loserBefore: rL,
+		loserAfter: newLoserElo,
+		loserDelta: newLoserElo - rL,
+		winnerPs: psW,
+		loserPs: psL
 	};
 }
 
@@ -106,6 +210,7 @@ class JsonStore {
 	constructor(dbPath = DEFAULT_DB_PATH) {
 		this.dbPath = path.resolve(dbPath);
 		this.data = {
+			schemaVersion: SCHEMA_VERSION,
 			users: {},
 			sessions: {},
 			matches: []
@@ -127,16 +232,38 @@ class JsonStore {
 			const raw = fs.readFileSync(this.dbPath, "utf8");
 			const parsed = JSON.parse(raw);
 			if (parsed && typeof parsed === "object") {
+				this.data.schemaVersion = Number(parsed.schemaVersion) || 1;
 				this.data.users = parsed.users && typeof parsed.users === "object" ? parsed.users : {};
 				this.data.sessions = parsed.sessions && typeof parsed.sessions === "object" ? parsed.sessions : {};
 				this.data.matches = Array.isArray(parsed.matches) ? parsed.matches : [];
 			}
+			if (this.data.schemaVersion !== SCHEMA_VERSION) {
+				this._migrateToV2();
+			} else {
+				for (const user of Object.values(this.data.users)) {
+					if (!Number.isFinite(user.elo)) user.elo = DEFAULT_ELO;
+					user.stats = normalizeStats(user.stats);
+				}
+			}
 			this._pruneExpiredSessions(false);
 		} catch (err) {
 			console.error("[DB] Failed to parse database, initializing empty store:", err.message);
-			this.data = { users: {}, sessions: {}, matches: [] };
+			this.data = { schemaVersion: SCHEMA_VERSION, users: {}, sessions: {}, matches: [] };
 			this._saveSync();
 		}
+	}
+
+	_migrateToV2() {
+		this.data.schemaVersion = SCHEMA_VERSION;
+		for (const user of Object.values(this.data.users)) {
+			user.elo = DEFAULT_ELO;
+			user.wins = 0;
+			user.losses = 0;
+			user.stats = emptyStats();
+		}
+		this.data.matches = [];
+		this._dirty = true;
+		this._saveSync();
 	}
 
 	_saveSync() {
@@ -218,14 +345,19 @@ class JsonStore {
 		const losses = user.losses | 0;
 		const total = wins + losses;
 		const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
+		const elo = Number.isFinite(user.elo) ? Math.max(ELO_FLOOR, Math.round(user.elo)) : DEFAULT_ELO;
+		const stats = normalizeStats(user.stats);
 		return {
 			id: user.id,
 			username: user.username,
 			nickname: user.nickname,
+			elo,
 			wins,
 			losses,
 			winRate,
-			tier: getTier(wins),
+			tier: getTierByElo(elo),
+			tierProgress: getEloTierProgress(elo),
+			stats,
 			createdAt: user.createdAt
 		};
 	}
@@ -273,8 +405,10 @@ class JsonStore {
 			nickname: cleanNickname,
 			passwordHash,
 			passwordSalt: salt,
+			elo: DEFAULT_ELO,
 			wins: 0,
 			losses: 0,
+			stats: emptyStats(),
 			createdAt: Date.now(),
 			friends: [],
 			friendRequestsIn: [],
@@ -347,29 +481,93 @@ class JsonStore {
 		return { ok: true, user: this.getPublicUser(user) };
 	}
 
-	recordMatch({ leftUserId, leftName, rightUserId, rightName, leftScore, rightScore, winnerUserId, winnerSide, winScore, forfeit = false }) {
-		if (leftUserId && this.data.users[leftUserId]) {
-			if (winnerSide === "left") this.data.users[leftUserId].wins = (this.data.users[leftUserId].wins | 0) + 1;
-			else this.data.users[leftUserId].losses = (this.data.users[leftUserId].losses | 0) + 1;
+	recordMatch({
+		leftUserId,
+		leftName,
+		rightUserId,
+		rightName,
+		leftScore,
+		rightScore,
+		winnerSide,
+		winScore,
+		forfeit = false,
+		leftStats = null,
+		rightStats = null
+	}) {
+		const leftUser = leftUserId ? this.data.users[leftUserId] : null;
+		const rightUser = rightUserId ? this.data.users[rightUserId] : null;
+		const cleanLeftStats = normalizeStats(leftStats);
+		const cleanRightStats = normalizeStats(rightStats);
+		const winnerIsLeft = winnerSide === "left";
+
+		const leftEloBefore = Number.isFinite(leftUser?.elo) ? Math.round(leftUser.elo) : DEFAULT_ELO;
+		const rightEloBefore = Number.isFinite(rightUser?.elo) ? Math.round(rightUser.elo) : DEFAULT_ELO;
+
+		const eloCalc = calculateEloDelta({
+			winnerElo: winnerIsLeft ? leftEloBefore : rightEloBefore,
+			loserElo: winnerIsLeft ? rightEloBefore : leftEloBefore,
+			winnerStats: winnerIsLeft ? cleanLeftStats : cleanRightStats,
+			loserStats: winnerIsLeft ? cleanRightStats : cleanLeftStats,
+			forfeit: Boolean(forfeit)
+		});
+
+		const leftEloAfter = winnerIsLeft ? eloCalc.winnerAfter : eloCalc.loserAfter;
+		const leftEloDelta = winnerIsLeft ? eloCalc.winnerDelta : eloCalc.loserDelta;
+		const rightEloAfter = winnerIsLeft ? eloCalc.loserAfter : eloCalc.winnerAfter;
+		const rightEloDelta = winnerIsLeft ? eloCalc.loserDelta : eloCalc.winnerDelta;
+
+		const addUserStats = (u, s) => {
+			const cur = normalizeStats(u.stats);
+			u.stats = {
+				longGoals: cur.longGoals + s.longGoals,
+				shortGoals: cur.shortGoals + s.shortGoals,
+				rebounds: cur.rebounds + s.rebounds,
+				assists: cur.assists + s.assists,
+				steals: cur.steals + s.steals,
+				turnovers: cur.turnovers + s.turnovers
+			};
+		};
+
+		if (leftUser) {
+			leftUser.elo = leftEloAfter;
+			if (winnerIsLeft) leftUser.wins = (leftUser.wins | 0) + 1;
+			else leftUser.losses = (leftUser.losses | 0) + 1;
+			addUserStats(leftUser, cleanLeftStats);
 		}
-		if (rightUserId && this.data.users[rightUserId]) {
-			if (winnerSide === "right") this.data.users[rightUserId].wins = (this.data.users[rightUserId].wins | 0) + 1;
-			else this.data.users[rightUserId].losses = (this.data.users[rightUserId].losses | 0) + 1;
+		if (rightUser) {
+			rightUser.elo = rightEloAfter;
+			if (!winnerIsLeft) rightUser.wins = (rightUser.wins | 0) + 1;
+			else rightUser.losses = (rightUser.losses | 0) + 1;
+			addUserStats(rightUser, cleanRightStats);
 		}
+
+		const leftPs = computePerformanceScore(cleanLeftStats);
+		const rightPs = computePerformanceScore(cleanRightStats);
 
 		const match = {
 			id: crypto.randomUUID(),
 			playedAt: Date.now(),
+			ranked: true,
 			leftUserId: leftUserId || null,
 			leftName: sanitizeNickname(leftName, "Left"),
 			rightUserId: rightUserId || null,
 			rightName: sanitizeNickname(rightName, "Right"),
 			leftScore: leftScore | 0,
 			rightScore: rightScore | 0,
-			winnerUserId: winnerUserId || null,
-			winnerSide: winnerSide === "left" ? "left" : "right",
+			winnerUserId: winnerIsLeft ? (leftUserId || null) : (rightUserId || null),
+			winnerSide: winnerIsLeft ? "left" : "right",
 			winScore: Math.max(1, winScore | 0),
-			forfeit: Boolean(forfeit)
+			forfeit: Boolean(forfeit),
+			leftStats: cleanLeftStats,
+			rightStats: cleanRightStats,
+			leftPs,
+			rightPs,
+			leftEloBefore,
+			leftEloAfter,
+			leftEloDelta,
+			rightEloBefore,
+			rightEloAfter,
+			rightEloDelta
 		};
 
 		this.data.matches.unshift(match);
@@ -377,7 +575,30 @@ class JsonStore {
 			this.data.matches.length = MAX_MATCHES;
 		}
 		this._scheduleSave();
-		return match;
+
+		return {
+			match,
+			eloResult: {
+				left: {
+					userId: leftUserId || null,
+					before: leftEloBefore,
+					after: leftEloAfter,
+					delta: leftEloDelta,
+					tierBefore: getTierByElo(leftEloBefore),
+					tierAfter: getTierByElo(leftEloAfter),
+					ps: leftPs
+				},
+				right: {
+					userId: rightUserId || null,
+					before: rightEloBefore,
+					after: rightEloAfter,
+					delta: rightEloDelta,
+					tierBefore: getTierByElo(rightEloBefore),
+					tierAfter: getTierByElo(rightEloAfter),
+					ps: rightPs
+				}
+			}
+		};
 	}
 
 	getUserHistory(userId, limit = 30) {
@@ -388,44 +609,59 @@ class JsonStore {
 			items.push({
 				id: m.id,
 				playedAt: m.playedAt,
+				ranked: m.ranked !== false,
 				yourSide: isLeft ? "left" : "right",
 				yourScore: isLeft ? m.leftScore : m.rightScore,
 				oppScore: isLeft ? m.rightScore : m.leftScore,
 				oppName: isLeft ? m.rightName : m.leftName,
+				oppUserId: isLeft ? m.rightUserId : m.leftUserId,
 				won: isLeft ? m.winnerSide === "left" : m.winnerSide === "right",
 				winScore: m.winScore,
-				forfeit: Boolean(m.forfeit)
+				forfeit: Boolean(m.forfeit),
+				yourStats: normalizeStats(isLeft ? m.leftStats : m.rightStats),
+				oppStats: normalizeStats(isLeft ? m.rightStats : m.leftStats),
+				yourPs: isLeft ? (m.leftPs ?? 0) : (m.rightPs ?? 0),
+				eloBefore: isLeft ? (m.leftEloBefore ?? DEFAULT_ELO) : (m.rightEloBefore ?? DEFAULT_ELO),
+				eloAfter: isLeft ? (m.leftEloAfter ?? DEFAULT_ELO) : (m.rightEloAfter ?? DEFAULT_ELO),
+				eloDelta: isLeft ? (m.leftEloDelta ?? 0) : (m.rightEloDelta ?? 0)
 			});
 			if (items.length >= limit) break;
 		}
 		return items;
 	}
 
-	getLeaderboard(limit = 50, viewerUserId = null) {
-		const sorted = Object.values(this.data.users)
+	_getSortedLeaderboardRows() {
+		return Object.values(this.data.users)
 			.map((u) => {
 				const wins = u.wins | 0;
 				const losses = u.losses | 0;
 				const total = wins + losses;
 				const winRate = total > 0 ? wins / total : 0;
+				const elo = Number.isFinite(u.elo) ? Math.max(ELO_FLOOR, Math.round(u.elo)) : DEFAULT_ELO;
 				return {
 					id: u.id,
 					username: u.username,
 					nickname: u.nickname,
+					elo,
 					wins,
 					losses,
 					winRatePct: Math.round(winRate * 100),
 					_winRate: winRate,
 					createdAt: u.createdAt,
-					tier: getTier(wins)
+					tier: getTierByElo(elo)
 				};
 			})
 			.sort((a, b) => {
-				if (Math.abs(b._winRate - a._winRate) > 1e-6) return b._winRate - a._winRate;
+				if (b.elo !== a.elo) return b.elo - a.elo;
 				if (b.wins !== a.wins) return b.wins - a.wins;
+				if (Math.abs(b._winRate - a._winRate) > 1e-6) return b._winRate - a._winRate;
 				if (a.losses !== b.losses) return a.losses - b.losses;
 				return a.createdAt - b.createdAt;
 			});
+	}
+
+	getLeaderboard(limit = 50, viewerUserId = null) {
+		const sorted = this._getSortedLeaderboardRows();
 
 		let me = null;
 		const top = [];
@@ -435,6 +671,7 @@ class JsonStore {
 				id: sorted[i].id,
 				username: sorted[i].username,
 				nickname: sorted[i].nickname,
+				elo: sorted[i].elo,
 				wins: sorted[i].wins,
 				losses: sorted[i].losses,
 				winRate: sorted[i].winRatePct,
@@ -442,15 +679,49 @@ class JsonStore {
 			};
 			if (i < limit) top.push(entry);
 			if (viewerUserId && entry.id === viewerUserId) {
-				const prog = getTierProgress(sorted[i].wins);
+				const prog = getEloTierProgress(sorted[i].elo);
 				me = {
 					...entry,
-					tierMinWins: prog.minWins,
+					tierMinElo: prog.minElo,
 					nextTier: prog.nextTier
 				};
 			}
 		}
-		return { top, me, tiers: TIERS_ASC };
+		return { top, me, tiers: ELO_TIERS_ASC };
+	}
+
+	getUserProfile(targetUserId, viewerUserId = null, onlinePresenceResolver = null) {
+		const user = this.data.users[targetUserId];
+		if (!user) return null;
+		const pub = this.getPublicUser(user);
+		const sorted = this._getSortedLeaderboardRows();
+		const rankIdx = sorted.findIndex((r) => r.id === targetUserId);
+		const presence = onlinePresenceResolver ? onlinePresenceResolver(targetUserId) : null;
+
+		let friendStatus = "none";
+		if (viewerUserId) {
+			if (viewerUserId === targetUserId) {
+				friendStatus = "self";
+			} else {
+				const viewer = this.data.users[viewerUserId];
+				if (viewer?.friends?.includes(targetUserId)) friendStatus = "friends";
+				else if (viewer?.friendRequestsOut?.includes(targetUserId)) friendStatus = "outgoing";
+				else if (viewer?.friendRequestsIn?.includes(targetUserId)) friendStatus = "incoming";
+			}
+		}
+
+		return {
+			user: {
+				...pub,
+				rank: rankIdx >= 0 ? rankIdx + 1 : null,
+				totalPlayers: sorted.length,
+				online: Boolean(presence?.online),
+				countryCode: presence?.countryCode || "",
+				flag: presence?.flag || ""
+			},
+			friendStatus,
+			history: this.getUserHistory(targetUserId, 20)
+		};
 	}
 
 	getFriendIds(userId) {
@@ -564,7 +835,7 @@ class JsonStore {
 		};
 
 		return {
-			friends: (user.friends || []).map(mapEntry).filter(Boolean).sort((a, b) => Number(b.online) - Number(a.online) || b.wins - a.wins),
+			friends: (user.friends || []).map(mapEntry).filter(Boolean).sort((a, b) => Number(b.online) - Number(a.online) || (b.elo - a.elo)),
 			incoming: (user.friendRequestsIn || []).map(mapEntry).filter(Boolean),
 			outgoing: (user.friendRequestsOut || []).map(mapEntry).filter(Boolean)
 		};
@@ -573,10 +844,17 @@ class JsonStore {
 
 module.exports = {
 	JsonStore,
-	TIERS,
-	TIERS_ASC,
-	getTier,
-	getTierProgress,
+	DEFAULT_ELO,
+	ELO_FLOOR,
+	ELO_TIERS,
+	ELO_TIERS_ASC,
+	STAT_WEIGHTS,
+	emptyStats,
+	normalizeStats,
+	computePerformanceScore,
+	calculateEloDelta,
+	getTierByElo,
+	getEloTierProgress,
 	sanitizeUsername,
 	sanitizeNickname
 };

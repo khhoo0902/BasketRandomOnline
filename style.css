@@ -713,7 +713,7 @@ input[type="range"].volume-slider::-moz-range-thumb {
 	z-index: 70;
 	display: grid;
 	place-items: center;
-	padding: 1rem;
+	padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 	background: var(--bg);
 	overflow-y: auto;
 	touch-action: pan-y;
@@ -816,9 +816,9 @@ input[type="range"].volume-slider::-moz-range-thumb {
 	width: 100dvw;
 	height: 100dvh;
 	background: var(--bg);
-	padding-top: env(safe-area-inset-top, 0px);
-	padding-left: env(safe-area-inset-left, 0px);
-	padding-right: env(safe-area-inset-right, 0px);
+	padding-top: max(6px, env(safe-area-inset-top, 0px));
+	padding-left: max(10px, env(safe-area-inset-left, 0px));
+	padding-right: max(10px, env(safe-area-inset-right, 0px));
 }
 
 .shell-header {
@@ -932,9 +932,44 @@ input[type="range"].volume-slider::-moz-range-thumb {
 	min-height: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 0.85rem;
+	padding: 0.85rem 0.55rem;
 	container: main / inline-size;
 	touch-action: pan-y;
+}
+
+@keyframes pageEnter {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@keyframes toastSlideIn {
+	from {
+		opacity: 0;
+		transform: translateY(-8px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+.page-stack:not([hidden]),
+.room-layout:not([hidden]) {
+	animation: pageEnter 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.toast-banner:not([hidden]) {
+	animation: toastSlideIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.volume-popover:not([hidden]) {
+	animation: toastSlideIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .shell-main * {
@@ -982,6 +1017,20 @@ input[type="range"] {
 	border-radius: 10px;
 	background: var(--surface-muted);
 	border: 1px solid var(--border);
+	transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.list-row.is-clickable {
+	cursor: pointer;
+}
+
+.list-row.is-clickable:hover {
+	border-color: var(--border-strong);
+	background: var(--surface);
+}
+
+.list-row.is-clickable:active {
+	transform: scale(0.99);
 }
 
 .row-main {
@@ -1389,12 +1438,71 @@ progress.tier-progress::-moz-progress-bar {
 
 .player-slot-card {
 	background: var(--surface-muted);
-	border: 1px solid var(--border);
+	border: 1.5px solid var(--border);
 	border-radius: 12px;
-	padding: 0.75rem;
+	padding: 0.65rem 0.7rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.38rem;
+	transition: border-color 140ms ease, background-color 140ms ease, transform 80ms ease;
+}
+
+.player-slot-card.is-clickable {
+	cursor: pointer;
+}
+
+.player-slot-card.is-clickable:hover {
+	border-color: var(--border-strong);
+	background: var(--surface);
+}
+
+.player-slot-card.seat-red.is-occupied {
+	border-color: rgba(220, 38, 38, 0.35);
+}
+
+.player-slot-card.seat-blue.is-occupied {
+	border-color: rgba(37, 99, 235, 0.35);
+}
+
+.teams-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.6rem;
+}
+
+@media (max-width: 520px) {
+	.teams-grid {
+		grid-template-columns: 1fr;
+	}
+}
+
+.team-column {
 	display: flex;
 	flex-direction: column;
 	gap: 0.45rem;
+}
+
+.team-col-header {
+	font-size: 0.74rem;
+	font-weight: 800;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	padding: 0.15rem 0.35rem;
+	border-radius: 6px;
+}
+
+.team-col-red .team-col-header {
+	color: #dc2626;
+}
+
+.team-col-blue .team-col-header {
+	color: #2563eb;
+}
+
+.mode-toggle {
+	display: inline-flex;
+	gap: 0.25rem;
+	flex-wrap: wrap;
 }
 
 .slot-head {
@@ -1597,10 +1705,10 @@ progress.tier-progress::-moz-progress-bar {
 	margin-left: auto;
 }
 
-/* In-Game HUD */
+/* In-Game HUD (balanced scaling across Desktop & Mobile) */
 #online-hud {
 	position: fixed;
-	top: max(8px, env(safe-area-inset-top, 0px));
+	top: max(10px, env(safe-area-inset-top, 0px));
 	left: 50%;
 	transform: translateX(-50%);
 	z-index: 50;
@@ -1608,32 +1716,32 @@ progress.tier-progress::-moz-progress-bar {
 	align-items: center;
 	flex-wrap: wrap;
 	justify-content: center;
-	gap: 0.4rem;
+	gap: clamp(0.28rem, 0.65vw, 0.5rem);
 	pointer-events: none;
-	max-width: 96vw;
+	max-width: calc(100vw - max(24px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)));
 }
 
 .hud-pill {
-	background: rgba(15, 23, 42, 0.84);
-	border: 1px solid rgba(255, 255, 255, 0.18);
+	background: rgba(15, 23, 42, 0.86);
+	border: 1px solid rgba(255, 255, 255, 0.2);
 	color: #f8fafc;
-	font-size: 0.76rem;
+	font-size: clamp(0.74rem, 1.25vw, 0.9rem);
 	font-weight: 700;
-	padding: 0.28rem 0.62rem;
+	padding: clamp(0.28rem, 0.5vw, 0.42rem) clamp(0.58rem, 1vw, 0.85rem);
 	border-radius: 999px;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 
 .hud-pill.team-left {
-	background: rgba(185, 28, 28, 0.9);
-	border-color: rgba(252, 165, 165, 0.7);
+	background: rgba(185, 28, 28, 0.92);
+	border-color: rgba(252, 165, 165, 0.75);
 	color: #ffffff;
 }
 
 .hud-pill.team-right {
-	background: rgba(29, 78, 216, 0.9);
-	border-color: rgba(147, 197, 253, 0.7);
+	background: rgba(29, 78, 216, 0.92);
+	border-color: rgba(147, 197, 253, 0.75);
 	color: #ffffff;
 }
 
@@ -1644,46 +1752,46 @@ progress.tier-progress::-moz-progress-bar {
 
 .hud-icon-btn {
 	pointer-events: auto;
-	min-block-size: 30px;
-	min-inline-size: 30px;
+	min-block-size: clamp(32px, 2.8vw, 38px);
+	min-inline-size: clamp(32px, 2.8vw, 38px);
 	padding: 0;
 	border-radius: 999px;
-	background: rgba(15, 23, 42, 0.84);
-	border: 1px solid rgba(255, 255, 255, 0.18);
+	background: rgba(15, 23, 42, 0.86);
+	border: 1px solid rgba(255, 255, 255, 0.2);
 	color: #f8fafc;
 }
 
 .hud-leave {
 	pointer-events: auto;
-	min-block-size: 30px;
-	min-inline-size: 52px;
-	padding: 0.2rem 0.75rem;
-	font-size: 0.76rem;
+	min-block-size: clamp(32px, 2.8vw, 38px);
+	min-inline-size: 54px;
+	padding: 0.22rem clamp(0.65rem, 1.1vw, 0.95rem);
+	font-size: clamp(0.74rem, 1.25vw, 0.9rem);
 	border-radius: 999px;
-	background: rgba(220, 38, 38, 0.9);
+	background: rgba(220, 38, 38, 0.92);
 	color: #ffffff;
 }
 
 /* Quick Emoji Bar */
 .emote-bar {
 	position: fixed;
-	bottom: max(10px, env(safe-area-inset-bottom, 0px));
+	bottom: max(12px, env(safe-area-inset-bottom, 0px));
 	left: 50%;
 	transform: translateX(-50%);
 	z-index: 50;
 	display: flex;
 	align-items: center;
-	gap: 0.25rem;
-	padding: 0.25rem 0.45rem;
+	gap: clamp(0.22rem, 0.55vw, 0.45rem);
+	padding: clamp(0.22rem, 0.45vw, 0.35rem) clamp(0.42rem, 0.8vw, 0.65rem);
 	border-radius: 999px;
-	background: rgba(15, 23, 42, 0.84);
-	border: 1px solid rgba(255, 255, 255, 0.18);
+	background: rgba(15, 23, 42, 0.86);
+	border: 1px solid rgba(255, 255, 255, 0.2);
 	backdrop-filter: blur(8px);
 }
 
 .emote-btn {
-	min-block-size: 36px;
-	min-inline-size: 36px;
+	min-block-size: clamp(34px, 3vw, 42px);
+	min-inline-size: clamp(34px, 3vw, 42px);
 	padding: 0;
 	border-radius: 50%;
 }
@@ -1692,7 +1800,7 @@ progress.tier-progress::-moz-progress-bar {
 	background: rgba(255, 255, 255, 0.16);
 }
 
-/* Floating Name Tags + Head Emojis */
+/* Floating Name Tags (Under Characters) + Head Emojis */
 #player-name-layer {
 	position: fixed;
 	inset: 0;
@@ -1705,32 +1813,44 @@ progress.tier-progress::-moz-progress-bar {
 	position: fixed;
 	top: 0;
 	left: 0;
-	padding: 2px 8px;
+	padding: clamp(2px, 0.25vw, 4px) clamp(7px, 0.7vw, 10px);
 	border-radius: 999px;
-	font-size: 0.72rem;
+	font-size: clamp(0.68rem, 1.1vw, 0.84rem);
 	font-weight: 700;
 	line-height: 1.2;
-	max-width: 120px;
+	max-width: clamp(92px, 13vw, 145px);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	background: rgba(51, 65, 85, 0.88);
 	color: #e2e8f0;
-	border: 1px solid rgba(148, 163, 184, 0.5);
+	border: 1px solid rgba(148, 163, 184, 0.55);
 	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 	will-change: transform;
 }
 
 .char-name-tag.team-left {
-	background: rgba(185, 28, 28, 0.92);
+	background: rgba(185, 28, 28, 0.94);
 	border-color: #fca5a5;
 	color: #ffffff;
 }
 
+.char-name-tag.team-left-ally {
+	background: rgba(153, 27, 27, 0.78);
+	border-color: rgba(252, 165, 165, 0.65);
+	color: #fee2e2;
+}
+
 .char-name-tag.team-right {
-	background: rgba(29, 78, 216, 0.92);
+	background: rgba(29, 78, 216, 0.94);
 	border-color: #93c5fd;
 	color: #ffffff;
+}
+
+.char-name-tag.team-right-ally {
+	background: rgba(30, 64, 175, 0.78);
+	border-color: rgba(147, 197, 253, 0.65);
+	color: #dbeafe;
 }
 
 .char-name-tag.team-grey {
@@ -1751,16 +1871,19 @@ progress.tier-progress::-moz-progress-bar {
 	will-change: transform;
 }
 
-/* Modals */
+/* Modals with smooth entry transitions */
 dialog:modal {
 	overscroll-behavior: contain;
+	max-height: calc(100dvh - max(24px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)));
+	overflow-y: auto;
 }
 
 dialog::backdrop {
 	overflow: hidden;
 	overscroll-behavior: contain;
-	background: rgba(15, 23, 42, 0.52);
+	background: rgba(15, 23, 42, 0.54);
 	backdrop-filter: blur(4px);
+	transition: opacity 180ms ease;
 }
 
 dialog[open] {
@@ -1769,9 +1892,202 @@ dialog[open] {
 	padding: 0;
 	border: none;
 	background: transparent;
-	max-width: min(92vw, 400px);
+	max-width: min(92vw, 410px);
 	width: 100%;
 	color: var(--text);
+	opacity: 1;
+	transform: scale(1) translateY(0);
+	transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+dialog[open]:has(.modal-wide) {
+	max-width: min(94vw, 480px);
+}
+
+@starting-style {
+	dialog[open] {
+		opacity: 0;
+		transform: scale(0.95) translateY(10px);
+	}
+	dialog[open]::backdrop {
+		opacity: 0;
+	}
+}
+
+.profile-badges {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+}
+
+.career-stats-grid {
+	grid-template-columns: repeat(3, 1fr);
+}
+
+.stat-pills-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+	margin-top: 0.25rem;
+}
+
+.mini-stat-pill {
+	font-size: 0.7rem;
+	font-weight: 700;
+	padding: 0.1rem 0.4rem;
+	border-radius: 6px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	color: var(--text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.modal-subhead {
+	font-size: 0.76rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--muted);
+}
+
+.modal-history-list {
+	max-height: 210px;
+	overflow-y: auto;
+	touch-action: pan-y;
+}
+
+.member-action-buttons {
+	display: flex;
+	flex-direction: column;
+	gap: 0.45rem;
+}
+
+.gameover-header {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.3rem;
+}
+
+.elo-change-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding: 0.65rem 0.85rem;
+	border-radius: 12px;
+	background: var(--surface-muted);
+	border: 1px solid var(--border);
+}
+
+.elo-change-main {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	flex-wrap: wrap;
+}
+
+.elo-numbers {
+	font-weight: 800;
+	font-size: 0.96rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.elo-delta-pill {
+	font-size: 0.76rem;
+	font-weight: 800;
+	padding: 0.14rem 0.48rem;
+	border-radius: 999px;
+	font-variant-numeric: tabular-nums;
+}
+
+.elo-delta-pill.is-gain {
+	background: var(--win-bg);
+	color: var(--win-text);
+}
+
+.elo-delta-pill.is-loss {
+	background: var(--loss-bg);
+	color: var(--loss-text);
+}
+
+.match-stats-wrap {
+	background: var(--surface-muted);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 0.65rem 0.75rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.38rem;
+}
+
+.match-stats-head,
+.match-stats-row {
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
+	align-items: center;
+	gap: 0.5rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.match-stats-head {
+	font-size: 0.76rem;
+	font-weight: 800;
+	padding-bottom: 0.25rem;
+	border-bottom: 1px solid var(--border);
+}
+
+.match-stats-row {
+	font-size: 0.82rem;
+	padding: 0.1rem 0;
+}
+
+.stats-team-col.is-left {
+	text-align: left;
+	color: #dc2626;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stats-team-col.is-right {
+	text-align: right;
+	color: #2563eb;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stats-label-col {
+	text-align: center;
+	color: var(--muted);
+	font-size: 0.75rem;
+	font-weight: 700;
+}
+
+.stats-val-left {
+	text-align: left;
+	font-weight: 700;
+}
+
+.stats-val-right {
+	text-align: right;
+	font-weight: 700;
+}
+
+.match-stats-row.is-ps-row {
+	margin-top: 0.2rem;
+	padding-top: 0.3rem;
+	border-top: 1px dashed var(--border);
+	font-weight: 800;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
 }
 
 .modal-card {

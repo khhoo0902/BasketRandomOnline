@@ -17,7 +17,7 @@ try {
 <meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -209,11 +209,11 @@ window.addEventListener("keydown", function(e) {
 					<input type="text" id="player-name-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Nickname">
 					<button type="submit" class="btn-secondary">Save</button>
 				</form>
-				<button type="button" id="guest-signin-cta" class="btn-outline btn-full">Sign In for Friends &amp; History</button>
+				<button type="button" id="guest-signin-cta" class="btn-outline btn-full">Sign In for Ranked, Friends &amp; Profile</button>
 			</div>
 		</section>
 
-		<!-- PAGE 3: FRIENDS (Signed-in only) -->
+		<!-- PAGE 2: FRIENDS (Signed-in only) -->
 		<section id="page-friends" class="page-stack" hidden aria-label="Friends">
 			<div class="card section-card">
 				<h2>Add Friend</h2>
@@ -242,7 +242,7 @@ window.addEventListener("keydown", function(e) {
 			</div>
 		</section>
 
-		<!-- PAGE 4: RANKINGS -->
+		<!-- PAGE 3: RANKINGS -->
 		<section id="page-rankings" class="page-stack" hidden aria-label="Rankings">
 			<div id="my-rank-banner" class="card my-rank-card" hidden>
 				<div class="my-rank-top">
@@ -250,15 +250,15 @@ window.addEventListener("keydown", function(e) {
 					<div class="my-rank-identity">
 						<div class="my-rank-title-row">
 							<strong id="my-rank-name" class="row-name">Player</strong>
-							<span id="my-rank-tier" class="tier-badge">Rookie</span>
+							<span id="my-rank-tier" class="tier-badge">Iron</span>
 						</div>
-						<span id="my-rank-record" class="row-sub">0W-0L</span>
+						<span id="my-rank-record" class="row-sub">0W-0L · 0% WR</span>
 					</div>
-					<span id="my-rank-wr" class="rank-wr-pill">0%</span>
+					<span id="my-rank-elo" class="rank-wr-pill">1000 Elo</span>
 				</div>
 				<div class="rank-progress-wrap">
 					<div class="rank-progress-meta">
-						<span id="rank-progress-label">0 wins</span>
+						<span id="rank-progress-label">1000 Elo</span>
 						<span id="rank-progress-pct" class="rank-progress-pct">0%</span>
 					</div>
 					<progress id="rank-tier-progress" class="tier-progress" max="100" value="0" aria-labelledby="rank-progress-label"></progress>
@@ -267,8 +267,8 @@ window.addEventListener("keydown", function(e) {
 
 			<div id="rank-tiers-card" class="card section-card">
 				<div class="card-head">
-					<h2>Rank Tiers</h2>
-					<span class="row-sub">Ranked by Win Rate · Tiers by Wins</span>
+					<h2>Elo Tiers</h2>
+					<span class="row-sub">Ranked by 1v1 Elo</span>
 				</div>
 				<div id="rank-tiers-grid" class="tiers-grid"></div>
 			</div>
@@ -283,14 +283,58 @@ window.addEventListener("keydown", function(e) {
 			</div>
 		</section>
 
-		<!-- PAGE 5: HISTORY (Signed-in only) -->
-		<section id="page-history" class="page-stack" hidden aria-label="Match History">
+		<!-- PAGE 4: PROFILE & MATCH HISTORY (Signed-in only) -->
+		<section id="page-profile" class="page-stack" hidden aria-label="Profile">
+			<div class="card my-rank-card">
+				<div class="profile-summary">
+					<div class="profile-main">
+						<strong id="my-profile-nickname" class="profile-name">Player</strong>
+						<span id="my-profile-username" class="profile-handle">@username</span>
+					</div>
+					<div class="profile-badges">
+						<span id="my-profile-tier" class="tier-badge">Iron</span>
+						<span id="my-profile-elo" class="rank-wr-pill">1000 Elo</span>
+					</div>
+				</div>
+				<div class="stats-grid">
+					<div class="stat-box"><span class="stat-label">Wins</span><strong id="my-profile-wins">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Losses</span><strong id="my-profile-losses">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Win Rate</span><strong id="my-profile-winrate">0%</strong></div>
+				</div>
+				<div class="stats-grid career-stats-grid">
+					<div class="stat-box"><span class="stat-label">Long Goals</span><strong id="my-stat-lg">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Short Goals</span><strong id="my-stat-sg">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Assists</span><strong id="my-stat-ast">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Steals</span><strong id="my-stat-stl">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Rebounds</span><strong id="my-stat-reb">0</strong></div>
+					<div class="stat-box"><span class="stat-label">Turnovers</span><strong id="my-stat-to">0</strong></div>
+				</div>
+			</div>
+
+			<div class="card section-card">
+				<h2>Account Settings</h2>
+				<form id="profile-nickname-form" class="inline-form" novalidate>
+					<label for="profile-nickname-input" class="visually-hidden">New Nickname</label>
+					<input type="text" id="profile-nickname-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Update nickname">
+					<button type="submit" class="btn-secondary">Save</button>
+				</form>
+				<div class="setting-row">
+					<span class="setting-label">Theme</span>
+					<div class="theme-segment" role="group" aria-label="Color Theme">
+						<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="system" aria-pressed="true">System</button>
+						<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="light" aria-pressed="false">Light</button>
+						<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="dark" aria-pressed="false">Dark</button>
+					</div>
+				</div>
+				<button type="button" id="logout-btn" class="btn-danger-outline btn-full">Sign Out</button>
+			</div>
+
 			<div class="card list-card">
 				<div class="card-head">
-					<h2>Match History</h2>
+					<h2>Ranked Match History</h2>
 				</div>
 				<div id="history-list" class="item-list">
-					<div class="empty-state">No matches played yet</div>
+					<div class="empty-state">No ranked matches played yet</div>
 				</div>
 			</div>
 		</section>
@@ -315,12 +359,28 @@ window.addEventListener("keydown", function(e) {
 				<div class="room-left-col">
 					<div class="card matchup-card">
 						<div class="card-head">
-							<h2>Players</h2>
-							<span class="meta-chip">Random Sides</span>
+							<div class="spectators-title-group">
+								<h2>Teams</h2>
+								<span id="room-format-badge" class="count-pill">1v1</span>
+							</div>
+							<div class="mode-toggle" role="group" aria-label="Match Grade">
+								<button type="button" id="mode-nograde-btn" class="chip-btn is-active">No-Grade</button>
+								<button type="button" id="mode-ranked-btn" class="chip-btn">Ranked (1v1)</button>
+							</div>
 						</div>
-						<div id="room-slot-0" class="player-slot-card"></div>
-						<div class="vs-divider" aria-hidden="true">VS</div>
-						<div id="room-slot-1" class="player-slot-card"></div>
+
+						<div class="teams-grid">
+							<div class="team-column team-col-red">
+								<div class="team-col-header">Red Team (Left)</div>
+								<div id="seat-redFront" class="player-slot-card seat-red"></div>
+								<div id="seat-redBack" class="player-slot-card seat-red"></div>
+							</div>
+							<div class="team-column team-col-blue">
+								<div class="team-col-header">Blue Team (Right)</div>
+								<div id="seat-blueFront" class="player-slot-card seat-blue"></div>
+								<div id="seat-blueBack" class="player-slot-card seat-blue"></div>
+							</div>
+						</div>
 					</div>
 
 					<div class="card spectators-card">
@@ -405,9 +465,9 @@ window.addEventListener("keydown", function(e) {
 			<span class="nav-icon" aria-hidden="true"></span>
 			<span class="nav-label">Rankings</span>
 		</button>
-		<button type="button" class="nav-item" data-page="history" id="nav-history">
+		<button type="button" class="nav-item" data-page="profile" id="nav-profile">
 			<span class="nav-icon" aria-hidden="true"></span>
-			<span class="nav-label">History</span>
+			<span class="nav-label">Profile</span>
 		</button>
 	</nav>
 </div>
@@ -438,21 +498,23 @@ window.addEventListener("keydown", function(e) {
 	<button type="button" class="emote-btn" data-emoji="😎" aria-label="Cool"></button>
 </div>
 
-<!-- FLOATING NAME TAGS + GLOBAL EMOJIS ABOVE HEADS -->
+<!-- FLOATING NAME TAGS UNDER CHARACTERS + EMOJIS ABOVE HEADS -->
 <div id="player-name-layer" aria-hidden="true" hidden>
 	<span id="tag-p1" class="char-name-tag"></span>
 	<span id="tag-p2" class="char-name-tag"></span>
 	<span id="tag-p3" class="char-name-tag"></span>
 	<span id="tag-p4" class="char-name-tag"></span>
-	<div id="emote-left" class="head-emote" hidden></div>
-	<div id="emote-right" class="head-emote" hidden></div>
+	<div id="emote-p0" class="head-emote" hidden></div>
+	<div id="emote-p1" class="head-emote" hidden></div>
+	<div id="emote-p2" class="head-emote" hidden></div>
+	<div id="emote-p3" class="head-emote" hidden></div>
 </div>
 
-<!-- PROFILE DIALOG -->
+<!-- VIEW PLAYER PROFILE DIALOG (for Friends, Leaderboard & Room Members) -->
 <dialog id="profile-dialog" aria-labelledby="profile-dialog-title">
-	<div class="modal-card">
+	<div class="modal-card modal-wide">
 		<div class="modal-head">
-			<h2 id="profile-dialog-title">Account</h2>
+			<h2 id="profile-dialog-title">Player Profile</h2>
 			<button type="button" id="profile-close-btn" class="btn-ghost icon-only-btn" aria-label="Close"></button>
 		</div>
 		<div class="profile-summary">
@@ -460,27 +522,49 @@ window.addEventListener("keydown", function(e) {
 				<strong id="profile-nickname" class="profile-name">Player</strong>
 				<span id="profile-username" class="profile-handle">@username</span>
 			</div>
-			<span id="profile-tier" class="tier-badge">Rookie</span>
-		</div>
-		<div class="stats-grid">
-			<div class="stat-box"><span class="stat-label">Wins</span><strong id="profile-wins">0</strong></div>
-			<div class="stat-box"><span class="stat-label">Losses</span><strong id="profile-losses">0</strong></div>
-			<div class="stat-box"><span class="stat-label">Win Rate</span><strong id="profile-winrate">0%</strong></div>
-		</div>
-		<form id="profile-nickname-form" class="inline-form" novalidate>
-			<label for="profile-nickname-input" class="visually-hidden">New Nickname</label>
-			<input type="text" id="profile-nickname-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Update nickname">
-			<button type="submit" class="btn-secondary">Save</button>
-		</form>
-		<div class="setting-row">
-			<span class="setting-label">Theme</span>
-			<div class="theme-segment" role="group" aria-label="Color Theme">
-				<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="system" aria-pressed="true">System</button>
-				<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="light" aria-pressed="false">Light</button>
-				<button type="button" class="chip-btn theme-choice-btn" data-theme-choice="dark" aria-pressed="false">Dark</button>
+			<div class="profile-badges">
+				<span id="profile-tier" class="tier-badge">Iron</span>
+				<span id="profile-elo" class="rank-wr-pill">1000 Elo</span>
 			</div>
 		</div>
-		<button type="button" id="logout-btn" class="btn-danger-outline btn-full">Sign Out</button>
+		<div class="stats-grid">
+			<div class="stat-box"><span class="stat-label">Rank</span><strong id="profile-rank">#-</strong></div>
+			<div class="stat-box"><span class="stat-label">Record</span><strong id="profile-record">0W-0L</strong></div>
+			<div class="stat-box"><span class="stat-label">Win Rate</span><strong id="profile-winrate">0%</strong></div>
+		</div>
+		<div class="stats-grid career-stats-grid">
+			<div class="stat-box"><span class="stat-label">Long Goals</span><strong id="vp-stat-lg">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Short Goals</span><strong id="vp-stat-sg">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Assists</span><strong id="vp-stat-ast">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Steals</span><strong id="vp-stat-stl">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Rebounds</span><strong id="vp-stat-reb">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Turnovers</span><strong id="vp-stat-to">0</strong></div>
+		</div>
+		<button type="button" id="vp-add-friend-btn" class="btn-primary btn-full" hidden>Add Friend</button>
+		<div class="modal-subhead">Recent Ranked Matches</div>
+		<div id="vp-history-list" class="item-list modal-history-list"></div>
+	</div>
+</dialog>
+
+<!-- ROOM MEMBER ACTION DIALOG -->
+<dialog id="member-action-dialog" aria-labelledby="member-action-title">
+	<div class="modal-card">
+		<div class="modal-head">
+			<h2 id="member-action-title">Player</h2>
+			<button type="button" id="member-action-close-btn" class="btn-ghost icon-only-btn" aria-label="Close"></button>
+		</div>
+		<div class="profile-summary">
+			<div class="profile-main">
+				<strong id="ma-name" class="profile-name">Player</strong>
+				<span id="ma-sub" class="profile-handle">@username · Desktop · 0 ms</span>
+			</div>
+			<span id="ma-tier" class="tier-badge">Iron</span>
+		</div>
+		<div class="member-action-buttons">
+			<button type="button" id="ma-profile-btn" class="btn-secondary btn-full">View Profile</button>
+			<button type="button" id="ma-friend-btn" class="btn-primary btn-full" hidden>Add Friend</button>
+			<button type="button" id="ma-kick-btn" class="btn-danger-outline btn-full" hidden>Kick from Room</button>
+		</div>
 	</div>
 </dialog>
 
@@ -506,9 +590,30 @@ window.addEventListener("keydown", function(e) {
 
 <!-- GAME OVER DIALOG -->
 <dialog id="gameover-dialog" closedby="none" aria-labelledby="gameover-title">
-	<div class="modal-card">
-		<h1 id="gameover-title">Match Over</h1>
-		<p id="gameover-score" class="score-summary">Left 0 — 0 Right</p>
+	<div class="modal-card modal-wide">
+		<div class="gameover-header">
+			<span id="gameover-mode-badge" class="tier-badge" hidden>Ranked 1v1</span>
+			<h1 id="gameover-title">Match Over</h1>
+			<p id="gameover-score" class="score-summary">Left 0 — 0 Right</p>
+		</div>
+
+		<div id="gameover-elo-card" class="elo-change-card" hidden>
+			<div class="elo-change-main">
+				<span id="gameover-elo-transition" class="elo-numbers">1000 → 1021</span>
+				<span id="gameover-elo-delta" class="elo-delta-pill is-gain">+21 Elo</span>
+			</div>
+			<span id="gameover-elo-tier" class="tier-badge">Iron</span>
+		</div>
+
+		<div id="gameover-stats-wrap" class="match-stats-wrap" hidden>
+			<div class="match-stats-head">
+				<span id="stats-left-name" class="stats-team-col is-left">Left</span>
+				<span class="stats-label-col">1v1 Match Stats</span>
+				<span id="stats-right-name" class="stats-team-col is-right">Right</span>
+			</div>
+			<div id="gameover-stats-rows" class="match-stats-rows"></div>
+		</div>
+
 		<p id="gameover-status" class="status-text" role="status" aria-live="polite"></p>
 		<div class="gameover-actions">
 			<button type="button" id="rematch-btn" class="btn-primary btn-full" autofocus>Rematch (Swap Sides)</button>

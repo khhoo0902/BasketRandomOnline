@@ -422,7 +422,12 @@ export class OnlinePeer {
 	}
 
 	setSeat(seat) {
-		return this._sendJson({ type: "set-seat", seat: seat === "spectate" ? "spectate" : "play" });
+		const valid = new Set(["redFront", "redBack", "blueFront", "blueBack", "spectate", "play"]);
+		return this._sendJson({ type: "set-seat", seat: valid.has(seat) ? seat : "play" });
+	}
+
+	setRanked(ranked) {
+		return this._sendJson({ type: "set-ranked", ranked: Boolean(ranked) });
 	}
 
 	requestJoinRoom(pin, playerName = "") {

@@ -3,16 +3,21 @@
 <head>
 <meta charset="UTF-8">
 <title>Basket Random Online</title>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no">
-<meta name="generator" content="Construct 3">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#090d16">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="appmanifest.json">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="style.css">
 
 <script>
 window.addEventListener("keydown", function(e) {
     if (e.isComposing) return;
     var active = document.activeElement;
-    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.closest("dialog"))) {
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.closest("dialog") || active.closest("#app-shell:not([hidden])"))) {
         return;
     }
     if ([32, 37, 38, 39, 40].indexOf(e.keyCode) > -1) {
@@ -24,137 +29,392 @@ window.addEventListener("keydown", function(e) {
 <body>
 <div id="fb-root"></div>
 
+<!-- Full-screen Modern Lobby & Room Shell -->
+<div id="app-shell">
+	<header class="shell-header">
+		<div class="brand-group">
+			<img src="icons/icon-192.png" alt="" class="brand-logo" width="32" height="32">
+			<span class="brand-title">Basket Random</span>
+			<span id="server-status-pill" class="conn-pill" title="Server Latency">
+				<span class="conn-dot"></span>
+				<span id="server-ping-text">Connecting</span>
+			</span>
+		</div>
+
+		<div class="header-actions">
+			<div class="volume-control">
+				<button type="button" id="lobby-mute-btn" class="icon-btn" aria-label="Mute audio">🔊</button>
+				<label for="lobby-volume-slider" class="visually-hidden">Volume</label>
+				<input type="range" id="lobby-volume-slider" class="volume-slider" min="0" max="100" value="80" aria-label="Volume">
+			</div>
+			<button type="button" id="install-pwa-btn" class="btn-outline btn-sm" hidden>Install App</button>
+			<button type="button" id="account-btn" class="account-pill">Sign In</button>
+		</div>
+	</header>
+
+	<!-- Live non-blocking toast / invite bar -->
+	<div id="toast-banner" class="toast-banner" hidden role="status" aria-live="polite">
+		<span id="toast-text"></span>
+		<div id="toast-actions" class="toast-actions" hidden>
+			<button type="button" id="toast-accept-btn" class="btn-primary btn-xs">Join</button>
+			<button type="button" id="toast-decline-btn" class="btn-ghost btn-xs">Ignore</button>
+		</div>
+	</div>
+
+	<main class="shell-main">
+		<!-- VIEW 1: LOBBY -->
+		<section id="view-lobby" class="lobby-grid" aria-label="Game Lobby">
+			<div class="lobby-primary">
+				<!-- Guest quick name (hidden when logged in) -->
+				<div id="guest-name-bar" class="card compact-card">
+					<label for="player-name-input" class="compact-label">Nickname</label>
+					<input
+						type="text"
+						id="player-name-input"
+						name="guestNickname"
+						minlength="1"
+						maxlength="16"
+						autocomplete="nickname"
+						autocorrect="off"
+						spellcheck="false"
+						enterkeyhint="done"
+						placeholder="Player name"
+					>
+				</div>
+
+				<!-- Quick Play / PIN -->
+				<div class="card action-card">
+					<button type="button" id="create-room-btn" class="btn-primary btn-lg">Create Room</button>
+					<form id="join-pin-form" class="pin-join-row" novalidate>
+						<label for="pin-input" class="visually-hidden">Join PIN</label>
+						<input
+							type="text"
+							id="pin-input"
+							name="pin"
+							inputmode="numeric"
+							pattern="\d{6}"
+							minlength="6"
+							maxlength="6"
+							required
+							autocomplete="off"
+							autocorrect="off"
+							autocapitalize="none"
+							spellcheck="false"
+							enterkeyhint="go"
+							placeholder="Join PIN (6 digits)"
+						>
+						<button type="submit" id="join-pin-btn" class="btn-secondary">Join</button>
+					</form>
+				</div>
+
+				<!-- Active Rooms Browser -->
+				<div class="card list-card">
+					<div class="card-head">
+						<h2>Rooms</h2>
+						<span id="rooms-count-badge" class="count-pill">0</span>
+					</div>
+					<div id="rooms-list" class="scroll-list">
+						<div class="empty-state">No rooms open</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- Social / Rankings / History Column -->
+			<aside class="card social-card" aria-label="Social & Rankings">
+				<div class="tablist" role="tablist" aria-label="Lobby Sections">
+					<button type="button" role="tab" id="tab-friends" aria-selected="true" class="tab-btn">Friends</button>
+					<button type="button" role="tab" id="tab-rankings" aria-selected="false" class="tab-btn">Rankings</button>
+					<button type="button" role="tab" id="tab-history" aria-selected="false" class="tab-btn">History</button>
+				</div>
+
+				<div role="tabpanel" id="panel-friends" aria-labelledby="tab-friends" class="tab-panel">
+					<div id="friends-guest-gate" class="empty-gate">
+						<button type="button" class="btn-secondary btn-sm open-auth-trigger">Sign In to Use Friends</button>
+					</div>
+					<div id="friends-authed-box" hidden class="social-inner">
+						<form id="add-friend-form" class="inline-form" novalidate>
+							<label for="add-friend-input" class="visually-hidden">Friend Username</label>
+							<input type="text" id="add-friend-input" name="friendUsername" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Add username">
+							<button type="submit" class="btn-secondary btn-sm">Add</button>
+						</form>
+						<div id="friend-requests-list" class="mini-section" hidden></div>
+						<div id="friends-list" class="scroll-list"></div>
+					</div>
+				</div>
+
+				<div role="tabpanel" id="panel-rankings" aria-labelledby="tab-rankings" class="tab-panel" hidden>
+					<div id="my-rank-banner" class="my-rank-banner" hidden></div>
+					<div id="rankings-list" class="scroll-list">
+						<div class="empty-state">Loading rankings...</div>
+					</div>
+				</div>
+
+				<div role="tabpanel" id="panel-history" aria-labelledby="tab-history" class="tab-panel" hidden>
+					<div id="history-guest-gate" class="empty-gate">
+						<button type="button" class="btn-secondary btn-sm open-auth-trigger">Sign In for History</button>
+					</div>
+					<div id="history-list" class="scroll-list" hidden></div>
+				</div>
+			</aside>
+		</section>
+
+		<!-- VIEW 2: GAME ROOM -->
+		<section id="view-room" class="room-layout" hidden aria-label="Game Room">
+			<div class="room-topbar card">
+				<button type="button" id="room-leave-btn" class="btn-ghost btn-sm">← Leave</button>
+				<div class="room-pin-group">
+					<span id="room-pin-badge" class="pin-badge">PIN 000 000</span>
+					<button type="button" id="copy-pin-btn" class="btn-outline btn-xs">Copy PIN</button>
+					<button type="button" id="copy-link-btn" class="btn-outline btn-xs">Copy Link</button>
+				</div>
+				<span class="side-note-pill">Random Sides · Swap on Rematch</span>
+			</div>
+
+			<!-- Host Join Requests Strip -->
+			<div id="join-requests-bar" class="card requests-bar" hidden>
+				<span class="requests-label">Join Requests</span>
+				<div id="join-requests-list" class="requests-list"></div>
+			</div>
+
+			<div class="room-columns">
+				<!-- Players VS Stage -->
+				<div class="card matchup-card">
+					<div class="player-slot-card host-slot">
+						<div class="slot-head">
+							<span class="slot-role-badge is-host">Host</span>
+							<span id="room-host-ping" class="ping-chip">0 ms</span>
+						</div>
+						<div class="slot-identity">
+							<span id="room-host-flag" class="flag-icon">🌐</span>
+							<strong id="room-host-name" class="slot-name">Host</strong>
+						</div>
+						<div class="slot-meta">
+							<span id="room-host-device" class="meta-chip">Desktop</span>
+							<span id="room-host-tier" class="meta-chip">Guest</span>
+						</div>
+					</div>
+
+					<div class="vs-divider" aria-hidden="true">VS</div>
+
+					<div class="player-slot-card guest-slot">
+						<div class="slot-head">
+							<span id="room-guest-status" class="slot-role-badge">Empty</span>
+							<span id="room-guest-ping" class="ping-chip" hidden>0 ms</span>
+						</div>
+						<div id="room-guest-empty-actions" class="slot-empty-actions">
+							<span class="slot-waiting-text">Waiting for Opponent</span>
+							<button type="button" id="room-invite-btn" class="btn-secondary btn-sm" hidden>Invite Friend</button>
+						</div>
+						<div id="room-guest-filled" class="slot-filled" hidden>
+							<div class="slot-identity">
+								<span id="room-guest-flag" class="flag-icon">🌐</span>
+								<strong id="room-guest-name" class="slot-name">Opponent</strong>
+							</div>
+							<div class="slot-meta">
+								<span id="room-guest-device" class="meta-chip">Desktop</span>
+								<span id="room-guest-tier" class="meta-chip">Guest</span>
+								<button type="button" id="kick-guest-btn" class="btn-danger-outline btn-xs" hidden>Kick</button>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<!-- Custom Match Settings -->
+				<div class="card settings-card" aria-label="Match Settings">
+					<div class="card-head">
+						<h2>Match Rules</h2>
+						<span id="settings-lock-note" class="meta-chip">Host controls</span>
+					</div>
+
+					<div class="setting-row">
+						<span class="setting-label">Win Score</span>
+						<div class="score-stepper">
+							<button type="button" id="winscore-dec" class="step-btn" aria-label="Decrease win score">−</button>
+							<strong id="winscore-value" class="step-val">5</strong>
+							<button type="button" id="winscore-inc" class="step-btn" aria-label="Increase win score">+</button>
+							<div class="score-presets">
+								<button type="button" class="chip-btn score-preset" data-score="3">3</button>
+								<button type="button" class="chip-btn score-preset" data-score="5">5</button>
+								<button type="button" class="chip-btn score-preset" data-score="7">7</button>
+								<button type="button" class="chip-btn score-preset" data-score="10">10</button>
+							</div>
+						</div>
+					</div>
+
+					<div class="setting-row">
+						<span class="setting-label">Characters</span>
+						<div id="chips-chars" class="chip-group" data-key="chars"></div>
+					</div>
+					<div class="setting-row">
+						<span class="setting-label">Arms</span>
+						<div id="chips-arms" class="chip-group" data-key="arms"></div>
+					</div>
+					<div class="setting-row">
+						<span class="setting-label">Courts</span>
+						<div id="chips-courts" class="chip-group" data-key="courts"></div>
+					</div>
+					<div class="setting-row">
+						<span class="setting-label">Balls</span>
+						<div id="chips-balls" class="chip-group" data-key="balls"></div>
+					</div>
+					<div class="setting-row">
+						<span class="setting-label">Hoops</span>
+						<div id="chips-hoops" class="chip-group" data-key="hoops"></div>
+					</div>
+				</div>
+			</div>
+
+			<div class="room-footer card">
+				<span id="room-status" class="room-status-text" role="status" aria-live="polite"></span>
+				<div class="room-footer-actions">
+					<button type="button" id="start-match-btn" class="btn-primary btn-lg" hidden disabled>Start Match</button>
+					<button type="button" id="ready-toggle-btn" class="btn-primary btn-lg" hidden>Ready</button>
+				</div>
+			</div>
+		</section>
+	</main>
+</div>
+
+<!-- IN-GAME HUD -->
 <div id="online-hud" hidden>
-	<span id="hud-pin" class="hud-pill">PIN 000 000</span>
-	<span id="hud-role" class="hud-pill team-right">You: Right Team</span>
-	<span id="hud-net" class="hud-pill">0 ms · Server · 60 FPS</span>
+	<span id="hud-role" class="hud-pill team-right">You · Right</span>
+	<span id="hud-net" class="hud-pill">0 ms · Opp 0 ms · 60 FPS</span>
+	<div class="hud-volume-wrap hud-interactive">
+		<button type="button" id="hud-mute-btn" class="hud-icon-btn" aria-label="Toggle audio">🔊</button>
+		<label for="hud-volume-slider" class="visually-hidden">Game Volume</label>
+		<input type="range" id="hud-volume-slider" class="volume-slider compact-slider" min="0" max="100" value="80" aria-label="Game Volume">
+	</div>
+	<button type="button" id="hud-fs-btn" class="hud-icon-btn hud-interactive" aria-label="Fullscreen">⛶</button>
 	<button type="button" id="leave-match-btn" class="hud-leave hud-interactive">Leave</button>
 </div>
 
-<div id="player-name-layer" aria-hidden="true" hidden>
-	<span id="tag-p1" class="char-name-tag team-right"></span>
-	<span id="tag-p2" class="char-name-tag team-right"></span>
-	<span id="tag-p3" class="char-name-tag team-left"></span>
-	<span id="tag-p4" class="char-name-tag team-left"></span>
+<!-- QUICK EMOTE BAR -->
+<div id="emote-bar" class="emote-bar hud-interactive" hidden>
+	<button type="button" class="emote-btn" data-emoji="😂" aria-label="Laugh">😂</button>
+	<button type="button" class="emote-btn" data-emoji="🔥" aria-label="Fire">🔥</button>
+	<button type="button" class="emote-btn" data-emoji="👏" aria-label="Clap">👏</button>
+	<button type="button" class="emote-btn" data-emoji="😱" aria-label="Shocked">😱</button>
+	<button type="button" class="emote-btn" data-emoji="😭" aria-label="Cry">😭</button>
+	<button type="button" class="emote-btn" data-emoji="😎" aria-label="Cool">😎</button>
 </div>
 
-<dialog id="lobby-dialog" closedby="none" aria-labelledby="lobby-title">
+<!-- FLOATING NAME TAGS + GLOBAL EMOJIS ABOVE HEADS -->
+<div id="player-name-layer" aria-hidden="true" hidden>
+	<span id="tag-p1" class="char-name-tag"></span>
+	<span id="tag-p2" class="char-name-tag"></span>
+	<span id="tag-p3" class="char-name-tag"></span>
+	<span id="tag-p4" class="char-name-tag"></span>
+	<span id="emote-left" class="head-emote" hidden></span>
+	<span id="emote-right" class="head-emote" hidden></span>
+</div>
+
+<!-- AUTH DIALOG -->
+<dialog id="auth-dialog" aria-labelledby="auth-dialog-title">
 	<div class="modal-card">
-		<h1 id="lobby-title">Basket Random Online</h1>
-		<p class="modal-subtitle">Dedicated 60 FPS Online Server</p>
+		<div class="modal-head">
+			<h2 id="auth-dialog-title">Account</h2>
+			<button type="button" id="auth-close-btn" class="icon-btn" aria-label="Close">✕</button>
+		</div>
 
-		<div id="lobby-home">
+		<div class="tablist" role="tablist" aria-label="Account Mode">
+			<button type="button" role="tab" id="auth-tab-signin" aria-selected="true" class="tab-btn">Sign In</button>
+			<button type="button" role="tab" id="auth-tab-signup" aria-selected="false" class="tab-btn">Create Account</button>
+		</div>
+
+		<form id="signin-form" class="auth-form" novalidate>
 			<div class="field">
-				<label for="player-name-input">Your Name <span aria-hidden="true">*</span></label>
-				<span id="name-help" class="field-help">1–16 characters, shown in room and above your players.</span>
-				<input
-					type="text"
-					id="player-name-input"
-					name="playerName"
-					minlength="1"
-					maxlength="16"
-					required
-					autocomplete="nickname"
-					autocorrect="off"
-					spellcheck="false"
-					enterkeyhint="done"
-					placeholder="e.g. Alex"
-					aria-describedby="name-help"
-					aria-invalid="false"
-					data-error="name-error"
-				>
-				<div id="name-error" class="error-msg">Error: Please enter your name (1–16 characters).</div>
+				<label for="signin-username">Username</label>
+				<input type="text" id="signin-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required>
 			</div>
-
-			<button type="button" id="create-room-btn" class="btn-primary">Create Lobby (Get 6-Digit PIN)</button>
-
-			<div class="divider" aria-hidden="true"><span>or</span></div>
-
-			<form id="join-form" novalidate>
-				<div class="field">
-					<label for="pin-input">Join with 6-digit PIN <span aria-hidden="true">*</span></label>
-					<span id="pin-help" class="field-help">Enter the 6-digit code shared by the host.</span>
-					<input
-						type="text"
-						id="pin-input"
-						name="pin"
-						inputmode="numeric"
-						pattern="\d{6}"
-						minlength="6"
-						maxlength="6"
-						required
-						autocomplete="off"
-						autocorrect="off"
-						autocapitalize="none"
-						spellcheck="false"
-						enterkeyhint="done"
-						placeholder="e.g. 482917"
-						aria-describedby="pin-help"
-						aria-invalid="false"
-						data-error="pin-error"
-					>
-					<div id="pin-error" class="error-msg">Error: Enter a 6-digit numeric PIN (0–9).</div>
-				</div>
-				<button type="submit" id="join-room-btn" class="btn-secondary">Join Lobby</button>
-			</form>
-		</div>
-
-		<div id="lobby-waiting" hidden>
-			<h2 id="waiting-heading" class="waiting-title">Share this 6-digit PIN</h2>
-			<div id="pin-display-wrap" class="pin-box">
-				<span id="pin-display" class="pin-code">000 000</span>
-			</div>
-			<div class="btn-row">
-				<button type="button" id="copy-pin-btn" class="btn-secondary">Copy PIN</button>
-				<button type="button" id="copy-link-btn" class="btn-secondary">Copy Invite Link</button>
-			</div>
-			<p id="lobby-status" class="status-text" role="status" aria-live="polite"></p>
-			<button type="button" id="cancel-wait-btn" class="btn-ghost">Cancel</button>
-		</div>
-
-		<div id="lobby-room" hidden>
-			<h2 class="waiting-title">Game Room</h2>
-			<div class="room-meta">
-				<span id="room-pin-badge" class="hud-pill">PIN 000 000</span>
-				<span id="room-net-badge" class="hud-pill">Server · 0 ms</span>
-			</div>
-			<div class="room-teams">
-				<div class="team-card team-left">
-					<span class="team-label">Left Team</span>
-					<strong id="room-left-name" class="team-player-name">Opponent</strong>
-					<span id="room-left-status" class="room-badge">Waiting</span>
-				</div>
-				<div class="team-card team-right">
-					<span class="team-label">Right Team</span>
-					<strong id="room-right-name" class="team-player-name">Host</strong>
-					<span id="room-right-status" class="room-badge is-host">Host</span>
+			<div class="field">
+				<label for="signin-password">Password</label>
+				<div class="pw-row">
+					<input type="password" id="signin-password" name="password" autocomplete="current-password" enterkeyhint="done" required>
+					<button type="button" class="btn-outline btn-xs toggle-pw" data-target="signin-password">Show</button>
 				</div>
 			</div>
-			<p id="room-status" class="status-text" role="status" aria-live="polite"></p>
-			<div class="room-actions">
-				<button type="button" id="start-match-btn" class="btn-primary" hidden>Start Match</button>
-				<button type="button" id="ready-toggle-btn" class="btn-primary" hidden>Ready</button>
-				<button type="button" id="room-leave-btn" class="btn-ghost">Leave Room</button>
+			<p id="signin-error" class="global-error" role="alert"></p>
+			<button type="submit" id="signin-submit-btn" class="btn-primary">Sign In</button>
+		</form>
+
+		<form id="signup-form" class="auth-form" hidden novalidate>
+			<div class="field">
+				<label for="signup-username">Username (3–20 chars)</label>
+				<input type="text" id="signup-username" name="username" pattern="[a-zA-Z0-9_]{3,20}" minlength="3" maxlength="20" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required>
 			</div>
-		</div>
+			<div class="field">
+				<label for="signup-nickname">Nickname</label>
+				<input type="text" id="signup-nickname" name="nickname" minlength="1" maxlength="16" autocomplete="nickname" autocorrect="off" spellcheck="false" enterkeyhint="next" required>
+			</div>
+			<div class="field">
+				<label for="signup-password">Password (min 6 chars)</label>
+				<div class="pw-row">
+					<input type="password" id="signup-password" name="password" minlength="6" maxlength="64" autocomplete="new-password" enterkeyhint="done" required>
+					<button type="button" class="btn-outline btn-xs toggle-pw" data-target="signup-password">Show</button>
+				</div>
+			</div>
+			<p id="signup-error" class="global-error" role="alert"></p>
+			<button type="submit" id="signup-submit-btn" class="btn-primary">Create Account</button>
+		</form>
 	</div>
 </dialog>
 
+<!-- PROFILE DIALOG -->
+<dialog id="profile-dialog" aria-labelledby="profile-dialog-title">
+	<div class="modal-card">
+		<div class="modal-head">
+			<h2 id="profile-dialog-title">Profile</h2>
+			<button type="button" id="profile-close-btn" class="icon-btn" aria-label="Close">✕</button>
+		</div>
+		<div class="profile-summary">
+			<div class="profile-main">
+				<strong id="profile-nickname" class="profile-name">Player</strong>
+				<span id="profile-username" class="profile-handle">@username</span>
+			</div>
+			<span id="profile-tier" class="tier-badge">Rookie</span>
+		</div>
+		<div class="stats-grid">
+			<div class="stat-box"><span class="stat-label">Wins</span><strong id="profile-wins">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Losses</span><strong id="profile-losses">0</strong></div>
+			<div class="stat-box"><span class="stat-label">Win Rate</span><strong id="profile-winrate">0%</strong></div>
+		</div>
+		<form id="profile-nickname-form" class="inline-form" novalidate>
+			<label for="profile-nickname-input" class="visually-hidden">New Nickname</label>
+			<input type="text" id="profile-nickname-input" maxlength="16" minlength="1" autocomplete="nickname" autocorrect="off" spellcheck="false" placeholder="Update nickname">
+			<button type="submit" class="btn-secondary btn-sm">Save</button>
+		</form>
+		<button type="button" id="logout-btn" class="btn-danger-outline">Sign Out</button>
+	</div>
+</dialog>
+
+<!-- INVITE FRIEND DIALOG -->
+<dialog id="invite-dialog" aria-labelledby="invite-dialog-title">
+	<div class="modal-card">
+		<div class="modal-head">
+			<h2 id="invite-dialog-title">Invite Friend</h2>
+			<button type="button" id="invite-close-btn" class="icon-btn" aria-label="Close">✕</button>
+		</div>
+		<div id="invite-friends-list" class="scroll-list"></div>
+	</div>
+</dialog>
+
+<!-- PAUSE DIALOG -->
 <dialog id="pause-dialog" closedby="none" aria-labelledby="pause-title">
 	<div class="modal-card">
 		<h1 id="pause-title">Game Paused</h1>
-		<p id="pause-message" class="status-text" role="status" aria-live="polite">Opponent left the tab. Waiting for them to return...</p>
+		<p id="pause-message" class="status-text" role="status" aria-live="polite">Waiting for opponent...</p>
 		<button type="button" id="pause-leave-btn" class="btn-ghost">Leave Match</button>
 	</div>
 </dialog>
 
+<!-- GAME OVER DIALOG -->
 <dialog id="gameover-dialog" closedby="none" aria-labelledby="gameover-title">
 	<div class="modal-card">
 		<h1 id="gameover-title">Match Over</h1>
 		<p id="gameover-score" class="score-summary">Left 0 — 0 Right</p>
 		<p id="gameover-status" class="status-text" role="status" aria-live="polite"></p>
 		<div class="gameover-actions">
-			<button type="button" id="rematch-btn" class="btn-primary" autofocus>Rematch</button>
+			<button type="button" id="rematch-btn" class="btn-primary" autofocus>Rematch (Swap Sides)</button>
 			<div class="btn-row">
 				<button type="button" id="back-room-btn" class="btn-secondary">Back to Room</button>
 				<button type="button" id="back-lobby-btn" class="btn-ghost">Leave</button>
@@ -163,6 +423,7 @@ window.addEventListener("keydown", function(e) {
 	</div>
 </dialog>
 
+<!-- ERROR DIALOG -->
 <dialog id="error-dialog" aria-labelledby="error-title">
 	<div class="modal-card error-card">
 		<h1 id="error-title">Notice</h1>

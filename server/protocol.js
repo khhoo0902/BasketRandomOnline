@@ -95,6 +95,11 @@ function decodeInputBuffer(buf) {
 	};
 }
 
+function decodePingClientRtt(buf) {
+	if (!buf || buf.byteLength < 8) return null;
+	return buf.readUInt16LE(6);
+}
+
 module.exports = {
 	MSG_INPUT,
 	MSG_STATE,
@@ -105,5 +110,6 @@ module.exports = {
 	SOUND_BITS,
 	normalizeRad,
 	packStateBuffer,
-	decodeInputBuffer
+	decodeInputBuffer,
+	decodePingClientRtt
 };

@@ -35027,6 +35027,10 @@ void main(void) {
 			this.Run(frame)
 		}
 		SetValue(v) {
+			if (self.__BROnline && self.__BROnline.overrideEventVar) {
+				const ov = self.__BROnline.overrideEventVar(this._name, v);
+				if (ov !== undefined) v = ov;
+			}
 			if (this.IsNumber()) {
 				if (typeof v !== "number") v = parseFloat(v)
 			} else if (this.IsString()) {

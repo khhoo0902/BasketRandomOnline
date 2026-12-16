@@ -7,6 +7,7 @@ export const STATE_PACKET_BYTES = 116;
 export const INPUT_PACKET_BYTES = 8;
 
 const DEFAULT_PROD_WS_URL = "wss://34-92-75-246.sslip.io/ws";
+const DEFAULT_PROD_HTTP_URL = "https://34-92-75-246.sslip.io";
 
 export function resolveServerWsUrl() {
 	try {
@@ -25,6 +26,49 @@ export function resolveServerWsUrl() {
 	return `${proto}//${window.location.host}/ws`;
 }
 
+export function resolveServerHttpUrl() {
+	try {
+		const params = new URLSearchParams(window.location.search);
+		const override = params.get("server");
+		if (override && (override.startsWith("ws://") || override.startsWith("wss://"))) {
+			const u = new URL(override);
+			const proto = u.protocol === "wss:" ? "https:" : "http:";
+			return `${proto}//${u.host}`;
+		}
+	} catch (_) {}
+
+	const host = window.location.hostname || "";
+	if (host.endsWith(".github.io")) {
+		return DEFAULT_PROD_HTTP_URL;
+	}
+	return window.location.origin;
+}
+
+export async function apiRequest(apiPath, { method = "GET", body = null, token = "" } = {}) {
+	const base = resolveServerHttpUrl();
+	const headers = {};
+	if (token) headers.Authorization = `Bearer ${token}`;
+	if (body !== null && body !== undefined) {
+		headers["Content-Type"] = "application/json";
+	}
+	const res = await fetch(`${base}${apiPath}`, {
+		method,
+		headers,
+		body: body !== null && body !== undefined ? JSON.stringify(body) : undefined,
+		cache: "no-store"
+	});
+	let data = null;
+	try {
+		data = await res.json();
+	} catch (_) {
+		data = { ok: false, error: `HTTP ${res.status}` };
+	}
+	if (!res.ok && data && data.ok !== false) {
+		data.ok = false;
+	}
+	return data;
+}
+
 export function normalizeRad(a) {
 	a = a % (Math.PI * 2);
 	if (a > Math.PI) a -= Math.PI * 2;
@@ -32,92 +76,132 @@ export function normalizeRad(a) {
 	return a;
 }
 
+export function detectDeviceType() {
+	const ua = navigator.userAgent || "";
+	const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
+	if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (coarse && Math.min(screen.width, screen.height) <= 900)) {
+		return "Mobile";
+	}
+	return "Desktop";
+}
+
+export function guessCountryCode() {
+	try {
+		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+		const tzMap = {
+			"Asia/Hong_Kong": "HK",
+			"Asia/Taipei": "TW",
+			"Asia/Tokyo": "JP",
+			"Asia/Seoul": "KR",
+			"Asia/Singapore": "SG",
+			"Asia/Shanghai": "CN",
+			"Asia/Macau": "MO",
+			"Asia/Bangkok": "TH",
+			"Asia/Manila": "PH",
+			"Asia/Kuala_Lumpur": "MY",
+			"Asia/Jakarta": "ID",
+			"Asia/Ho_Chi_Minh": "VN",
+			"Europe/London": "GB",
+			"Europe/Paris": "FR",
+			"Europe/Berlin": "DE",
+			"Australia/Sydney": "AU",
+			"Australia/Melbourne": "AU"
+		};
+		if (tzMap[tz]) return tzMap[tz];
+		if (tz.startsWith("America/")) return "US";
+	} catch (_) {}
+
+	const lang = navigator.language || "";
+	const m = lang.match(/[-_]([A-Za-z]{2})$/);
+	if (m) return m[1].toUpperCase();
+	return "";
+}
+
 export class OnlinePeer {
 	constructor() {
 		this.ws = null;
-		this.role = null; // "host" | "guest"
+		this.role = null;
 		this.pin = "";
-		this.transportMode = "server";
 		this.connected = false;
-		this.paired = false;
 		this.closed = false;
 		this.pingTimer = null;
-		this.connectTimeoutTimer = null;
+		this.reconnectTimer = null;
 		this.rttMs = 0;
+
+		this.helloInfo = {
+			token: "",
+			guestName: "Player",
+			device: detectDeviceType(),
+			countryCode: guessCountryCode()
+		};
 
 		this.inputBuf = new ArrayBuffer(INPUT_PACKET_BYTES);
 		this.inputView = new DataView(this.inputBuf);
-		this.pingBuf = new ArrayBuffer(6);
+		this.pingBuf = new ArrayBuffer(8);
 		this.pingView = new DataView(this.pingBuf);
 
-		this.onStatus = null;
-		this.onPinAssigned = null;
-		this.onConnected = null;
-		this.onDisconnected = null;
+		this.onConnectionState = null;
+		this.onWelcome = null;
+		this.onRoomsList = null;
+		this.onRoomCreated = null;
+		this.onRoomState = null;
+		this.onJoinRequest = null;
+		this.onJoinRequestResult = null;
+		this.onJoinRequestExpired = null;
+		this.onMatchInvite = null;
+		this.onKicked = null;
+		this.onGuestLeft = null;
+		this.onNotice = null;
+		this.onLatencySync = null;
+		this.onEmote = null;
+		this.onProfileUpdate = null;
+		this.onFriendsUpdate = null;
 		this.onError = null;
+		this.onDisconnected = null;
 		this.onFastMessage = null;
 		this.onReliableMessage = null;
 		this.onRtt = null;
 	}
 
-	_emitStatus(msg) {
-		this.onStatus?.(msg);
+	connect(helloPatch = {}) {
+		this.helloInfo = { ...this.helloInfo, ...helloPatch };
+		if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+			if (this.ws.readyState === WebSocket.OPEN) {
+				this.sendHello();
+			}
+			return;
+		}
+		this._openSocket();
 	}
 
-	hostRoom(playerName = "") {
-		this._connect("host", "", playerName);
-		return "";
-	}
-
-	joinRoom(pin, playerName = "") {
-		this._connect("guest", String(pin).trim(), playerName);
-	}
-
-	_connect(role, pin, playerName) {
-		this.close();
+	_openSocket() {
+		if (this.reconnectTimer) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
+		this._cleanupSocketOnly();
 		this.closed = false;
-		this.role = role;
-		this.pin = pin;
-		this.paired = false;
-		this.transportMode = "server";
 
 		const wsUrl = resolveServerWsUrl();
-		this._emitStatus(role === "host" ? "Connecting to game server..." : `Joining lobby ${pin}...`);
-
 		let ws;
 		try {
 			ws = new WebSocket(wsUrl);
 		} catch (err) {
-			this.onError?.("Failed to connect to game server: " + err.message);
-			this.close();
+			this._scheduleReconnect();
 			return;
 		}
 
 		this.ws = ws;
 		ws.binaryType = "arraybuffer";
 
-		this.connectTimeoutTimer = setTimeout(() => {
-			if (!this.connected && !this.closed) {
-				this.onError?.("Could not reach game server. Please check your connection and try again.");
-				this.close();
-			}
-		}, 12000);
-
 		ws.onopen = () => {
 			if (this.closed || this.ws !== ws) return;
 			this.connected = true;
-			if (this.connectTimeoutTimer) {
-				clearTimeout(this.connectTimeoutTimer);
-				this.connectTimeoutTimer = null;
-			}
+			this.onConnectionState?.(true);
 			if (this.pingTimer) clearInterval(this.pingTimer);
 			this.pingTimer = setInterval(() => this.sendPing(), 1000);
-
-			if (role === "host") {
-				this._sendJson({ type: "create-room", name: playerName });
-			} else {
-				this._sendJson({ type: "join-room", pin, name: playerName });
-			}
+			this.sendHello();
+			this.sendPing();
 		};
 
 		ws.onmessage = (evt) => {
@@ -136,43 +220,121 @@ export class OnlinePeer {
 			if (!msg || !msg.type) return;
 
 			if (msg.type === "error") {
-				const errText = msg.message || "Server error.";
-				this.close();
-				this.onError?.(errText);
+				this.onError?.(msg.message || "Server error.");
 				return;
 			}
-
+			if (msg.type === "notice") {
+				this.onNotice?.(msg.message || "");
+				return;
+			}
+			if (msg.type === "welcome") {
+				this.onWelcome?.(msg);
+				return;
+			}
+			if (msg.type === "rooms-list") {
+				this.onRoomsList?.(msg.rooms || []);
+				return;
+			}
 			if (msg.type === "room-created") {
+				this.role = "host";
 				this.pin = String(msg.pin || "");
-				this._emitStatus("Waiting for opponent to enter PIN...");
-				this.onPinAssigned?.(this.pin);
-				this.sendPing();
+				this.onRoomCreated?.(msg);
 				return;
 			}
-
-			if (msg.type === "room-state" && !this.paired && msg.remoteJoined) {
-				this.paired = true;
-				this.sendPing();
-				this.onConnected?.();
+			if (msg.type === "room-state") {
+				this.pin = String(msg.pin || this.pin);
+				this.onRoomState?.(msg);
+				return;
+			}
+			if (msg.type === "join-request") {
+				this.onJoinRequest?.(msg);
+				return;
+			}
+			if (msg.type === "join-request-result") {
+				this.onJoinRequestResult?.(msg);
+				return;
+			}
+			if (msg.type === "join-request-expired") {
+				this.onJoinRequestExpired?.(msg);
+				return;
+			}
+			if (msg.type === "match-invite") {
+				this.onMatchInvite?.(msg);
+				return;
+			}
+			if (msg.type === "kicked") {
+				this.role = null;
+				this.pin = "";
+				this.onKicked?.(msg.reason || "You were removed from the room.");
+				return;
+			}
+			if (msg.type === "guest-left") {
+				this.onGuestLeft?.(msg.reason || "Opponent left the room.");
+				return;
+			}
+			if (msg.type === "latency-sync") {
+				this.onLatencySync?.(msg);
+				return;
+			}
+			if (msg.type === "emote") {
+				this.onEmote?.(msg);
+				return;
+			}
+			if (msg.type === "profile-update") {
+				this.onProfileUpdate?.(msg.user);
+				return;
+			}
+			if (msg.type === "friends-update") {
+				this.onFriendsUpdate?.(msg);
+				return;
 			}
 
 			this.onReliableMessage?.(msg);
 		};
 
 		ws.onclose = () => {
-			if (this.closed || this.ws !== ws) return;
+			if (this.ws !== ws) return;
 			const wasConnected = this.connected;
-			this.close();
-			if (wasConnected) {
-				this.onDisconnected?.("Disconnected from game server.");
-			} else {
-				this.onError?.("Could not connect to game server.");
+			this._cleanupSocketOnly();
+			this.onConnectionState?.(false);
+			if (wasConnected && (this.role || this.pin)) {
+				const hadRole = this.role;
+				this.role = null;
+				this.pin = "";
+				this.onDisconnected?.("Connection lost. Reconnecting...");
+				void hadRole;
+			}
+			if (!this.closed) {
+				this._scheduleReconnect();
 			}
 		};
 
-		ws.onerror = () => {
-			// handled by onclose cleanly
-		};
+		ws.onerror = () => {};
+	}
+
+	_scheduleReconnect() {
+		if (this.closed || this.reconnectTimer) return;
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
+			if (!this.closed) this._openSocket();
+		}, 1800);
+	}
+
+	_cleanupSocketOnly() {
+		this.connected = false;
+		if (this.pingTimer) {
+			clearInterval(this.pingTimer);
+			this.pingTimer = null;
+		}
+		if (this.ws) {
+			const ws = this.ws;
+			this.ws = null;
+			ws.onopen = null;
+			ws.onmessage = null;
+			ws.onclose = null;
+			ws.onerror = null;
+			try { ws.close(); } catch (_) {}
+		}
 	}
 
 	_handleBinaryPacket(data) {
@@ -209,11 +371,91 @@ export class OnlinePeer {
 		}
 	}
 
+	sendHello() {
+		return this._sendJson({
+			type: "hello",
+			token: this.helloInfo.token || "",
+			guestName: this.helloInfo.guestName || "Player",
+			device: this.helloInfo.device || detectDeviceType(),
+			countryCode: this.helloInfo.countryCode || guessCountryCode()
+		});
+	}
+
+	updateAuth(token, guestName) {
+		this.helloInfo.token = token || "";
+		if (guestName !== undefined) this.helloInfo.guestName = guestName;
+		if (this.connected) {
+			return this._sendJson({
+				type: "auth-update",
+				token: this.helloInfo.token,
+				guestName: this.helloInfo.guestName
+			});
+		}
+		this.connect();
+		return true;
+	}
+
+	refreshRooms() {
+		return this._sendJson({ type: "list-rooms" });
+	}
+
+	hostRoom(playerName = "") {
+		this.role = "host";
+		this.pin = "";
+		if (playerName) this.helloInfo.guestName = playerName;
+		return this._sendJson({ type: "create-room", name: playerName });
+	}
+
+	joinRoom(pin, playerName = "") {
+		this.role = "guest";
+		this.pin = String(pin).trim();
+		if (playerName) this.helloInfo.guestName = playerName;
+		return this._sendJson({ type: "join-room", pin: this.pin, name: playerName });
+	}
+
+	requestJoinRoom(pin, playerName = "") {
+		this.role = "guest";
+		const cleanPin = String(pin).trim();
+		if (playerName) this.helloInfo.guestName = playerName;
+		return this._sendJson({ type: "request-join", pin: cleanPin, name: playerName });
+	}
+
+	cancelJoinRequest(pin) {
+		return this._sendJson({ type: "cancel-join-request", pin: String(pin).trim() });
+	}
+
+	respondJoinRequest(requestId, accept) {
+		return this._sendJson({ type: "respond-join-request", requestId, accept: Boolean(accept) });
+	}
+
+	inviteFriend(targetUserId) {
+		return this._sendJson({ type: "invite-friend", targetUserId });
+	}
+
+	leaveRoom() {
+		this.role = null;
+		this.pin = "";
+		return this._sendJson({ type: "leave-room" });
+	}
+
+	kickGuest() {
+		return this._sendJson({ type: "kick-guest" });
+	}
+
+	updateRoomSettings(settings) {
+		return this._sendJson({ type: "update-settings", settings });
+	}
+
+	sendEmote(emoji) {
+		return this._sendJson({ type: "emote", emoji });
+	}
+
 	sendPing() {
 		if (!this.connected || this.closed) return;
 		this.pingView.setUint8(0, MSG_PING);
 		this.pingView.setUint8(1, 0);
 		this.pingView.setUint32(2, Math.floor(performance.now()) >>> 0, true);
+		this.pingView.setUint16(6, Math.min(9999, this.rttMs | 0), true);
 		this._sendFastBuffer(this.pingBuf);
 	}
 
@@ -236,27 +478,13 @@ export class OnlinePeer {
 
 	close() {
 		this.closed = true;
-		this.connected = false;
-		this.paired = false;
-		this.rttMs = 0;
-
-		if (this.connectTimeoutTimer) {
-			clearTimeout(this.connectTimeoutTimer);
-			this.connectTimeoutTimer = null;
+		if (this.reconnectTimer) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
 		}
-		if (this.pingTimer) {
-			clearInterval(this.pingTimer);
-			this.pingTimer = null;
-		}
-		if (this.ws) {
-			const ws = this.ws;
-			this.ws = null;
-			ws.onopen = null;
-			ws.onmessage = null;
-			ws.onclose = null;
-			ws.onerror = null;
-			try { ws.close(); } catch (_) {}
-		}
+		this.role = null;
+		this.pin = "";
+		this._cleanupSocketOnly();
 	}
 }
 

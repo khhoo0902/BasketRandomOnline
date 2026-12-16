@@ -1,5 +1,6 @@
 import {
 	OnlinePeer,
+	apiRequest,
 	MSG_STATE,
 	STATE_PACKET_BYTES,
 	decodeStatePacket,
@@ -8,6 +9,11 @@ import {
 
 const LOGIC_HZ = 60;
 const FRAME_MS = 1000 / LOGIC_HZ;
+const VOLUME_STORAGE_KEY = "br_online_volume";
+const TOKEN_STORAGE_KEY = "br_online_auth_token";
+const NAME_STORAGE_KEY = "br_online_player_name";
+
+export const QUICK_EMOTES = ["😂", "🔥", "👏", "😱", "😭", "😎"];
 
 export function sanitizePlayerName(raw, fallback = "Player") {
 	const collapsed = String(raw || "").replace(/\s+/g, " ").trim();
@@ -112,10 +118,19 @@ function clamp(v, min, max) {
 }
 
 class ClientSoundPlayer {
-	constructor() {
+	constructor(initialVol = 0.8) {
 		this.ctx = null;
+		this.masterGain = null;
+		this.volume = clamp(initialVol, 0, 1);
 		this.buffers = new Map();
 		this.loading = false;
+	}
+
+	setVolume(vol01) {
+		this.volume = clamp(Number(vol01) || 0, 0, 1);
+		if (this.masterGain && this.ctx) {
+			this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
+		}
 	}
 
 	unlock() {
@@ -123,6 +138,9 @@ class ClientSoundPlayer {
 			const AC = window.AudioContext || window.webkitAudioContext;
 			if (!AC) return;
 			this.ctx = new AC();
+			this.masterGain = this.ctx.createGain();
+			this.masterGain.gain.value = this.volume;
+			this.masterGain.connect(this.ctx.destination);
 		}
 		if (this.ctx.state === "suspended") {
 			this.ctx.resume().catch(() => {});
@@ -147,14 +165,15 @@ class ClientSoundPlayer {
 
 	playBits(bits, skipMask = 0) {
 		const effective = bits & ~skipMask;
-		if (!effective || !this.ctx || this.ctx.state !== "running") return;
+		if (!effective || this.volume <= 0.001 || !this.ctx || this.ctx.state !== "running") return;
+		const dest = this.masterGain || this.ctx.destination;
 		for (const [name, mask] of SOUND_BITS) {
 			if (effective & mask) {
 				const buf = this.buffers.get(name);
 				if (buf) {
 					const src = this.ctx.createBufferSource();
 					src.buffer = buf;
-					src.connect(this.ctx.destination);
+					src.connect(dest);
 					src.start();
 				}
 			}
@@ -165,23 +184,56 @@ class ClientSoundPlayer {
 class BasketRandomOnline {
 	constructor() {
 		this.runtime = null;
-		this.peer = null;
+		this.peer = new OnlinePeer();
 		this.ui = null;
 		this.phase = "lobby"; // "lobby" | "room" | "playing" | "gameover"
-		this.role = null; // "host" | "guest"
+		this.role = null; // "host" | "guest" | null
 		this.pin = "";
 
-		// Player names, room & mutual rematch state
-		this.localName = "";
-		this.hostName = "Host";
-		this.guestName = "Opponent";
+		// Auth & profile state
+		this.authToken = this._readStorage(TOKEN_STORAGE_KEY, "");
+		this.user = null;
+		this.flag = "🌐";
+		this.roomsList = [];
+		this.friendsData = { friends: [], incoming: [], outgoing: [] };
+		this.pendingJoinPin = "";
+
+		// Side & room state
+		this.localName = sanitizePlayerName(this._readStorage(NAME_STORAGE_KEY, ""), "Player");
+		this.hostMeta = null;
+		this.guestMeta = null;
+		this.hostSide = "right";
+		this.mySide = "right";
+		this.leftName = "Left";
+		this.rightName = "Right";
+		this.roomSettings = {
+			winScore: 5,
+			chars: [-1, 0, 1, 2],
+			arms: [0, 1, 2],
+			courts: [0, 1, 2, 3],
+			balls: [-1, 0, 1, 2],
+			hoops: [-1, 0, 1, 2]
+		};
 		this.localRoomReady = false;
 		this.remoteRoomReady = false;
 		this.remoteHelloReceived = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.myRttMs = 0;
+		this.oppRttMs = 0;
 
-		// Fixed 60 Hz pacing state
+		// Volume (persisted)
+		const savedVol = parseFloat(this._readStorage(VOLUME_STORAGE_KEY, "0.8"));
+		this.masterVolume = Number.isFinite(savedVol) ? clamp(savedVol, 0, 1) : 0.8;
+		this.soundPlayer = new ClientSoundPlayer(this.masterVolume);
+
+		// Auto-fullscreen intent
+		this.wantAutoFullscreen = false;
+
+		// Emotes above character heads
+		this.activeEmotes = { left: null, right: null };
+
+		// Display FPS tracking (uncapped during playing)
 		this.lastStepMs = 0;
 		this.fpsFrames = 0;
 		this.fpsLastMs = 0;
@@ -190,11 +242,13 @@ class BasketRandomOnline {
 		// Round & thin visual state
 		this.roundId = 0;
 		this.pendingSeed = null;
+		this.activeRoundConfig = null;
 		this.waitingForLayoutStart = false;
 		this.clientGroupsLockedForRound = -1;
 		this.roundTicksElapsed = 0;
 		this.appliedBallZMode = 5;
 		this.goalPlayedForRound = -1;
+		this.winScore = 5;
 
 		// Tab-away pause state
 		this.localAway = false;
@@ -217,19 +271,94 @@ class BasketRandomOnline {
 		this.lastRenderTimeMs = 0;
 		this.lastArrivalMs = 0;
 		this.jitterMs = 2;
-		this.soundPlayer = new ClientSoundPlayer();
 
+		this._wirePeer();
 		this._bindInputListeners();
 		this._bindVisibilityListeners();
+		this._startInputKeepalive();
+	}
+
+	_readStorage(key, fallback) {
+		try {
+			const v = localStorage.getItem(key);
+			return v !== null ? v : fallback;
+		} catch (_) {
+			return fallback;
+		}
+	}
+
+	_writeStorage(key, val) {
+		try {
+			if (val === null || val === undefined || val === "") localStorage.removeItem(key);
+			else localStorage.setItem(key, String(val));
+		} catch (_) {}
+	}
+
+	startNetwork() {
+		this.peer.connect({
+			token: this.authToken,
+			guestName: this.localName
+		});
 	}
 
 	attachRuntime(runtime) {
 		this.runtime = runtime;
+		this._syncC3Volume();
 		this._applyLobbyPause();
 	}
 
 	registerUI(ui) {
 		this.ui = ui;
+		this.ui?.setVolumeUI?.(this.masterVolume);
+	}
+
+	setMasterVolume(vol01) {
+		this.masterVolume = clamp(Number(vol01) || 0, 0, 1);
+		this._writeStorage(VOLUME_STORAGE_KEY, this.masterVolume);
+		this.soundPlayer.setVolume(this.masterVolume);
+		this._syncC3Volume();
+		this.ui?.setVolumeUI?.(this.masterVolume);
+	}
+
+	_syncC3Volume() {
+		try {
+			const ir = self.__c3InternalRuntime;
+			const audioOc = ir?.GetObjectClassByName?.("Audio");
+			const audioSdk = audioOc?.GetSingleGlobalInstance?.()?.GetSdkInstance?.();
+			if (!audioSdk) return;
+			if (this.masterVolume <= 0.001) {
+				audioSdk.SetSilent?.(0); // 0 = silent in C3 SetSilent action? Let's check: line 52051 s = s === 0
+			} else {
+				audioSdk.SetSilent?.(1);
+				const db = 20 * Math.log10(this.masterVolume);
+				audioSdk.SetMasterVolume?.(Math.max(-60, db));
+			}
+		} catch (_) {}
+	}
+
+	tryEnterFullscreen() {
+		try {
+			const el = document.documentElement;
+			const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+			if (req && !document.fullscreenElement && !document.webkitFullscreenElement) {
+				const ret = req.call(el);
+				if (ret && typeof ret.catch === "function") ret.catch(() => {});
+			}
+			if (screen.orientation && typeof screen.orientation.lock === "function") {
+				screen.orientation.lock("landscape").catch(() => {});
+			}
+		} catch (_) {}
+	}
+
+	toggleFullscreen() {
+		try {
+			if (document.fullscreenElement || document.webkitFullscreenElement) {
+				const exit = document.exitFullscreen || document.webkitExitFullscreen;
+				if (exit) exit.call(document).catch?.(() => {});
+			} else {
+				this.tryEnterFullscreen();
+			}
+		} catch (_) {}
 	}
 
 	isOnlineActive() {
@@ -237,11 +366,11 @@ class BasketRandomOnline {
 	}
 
 	isFixedDtActive() {
-		return this.phase === "playing" && !this.localAway && !this.remoteAway;
+		// Clients render uncapped (up to device Hz) using time interpolation; server simulates locked 60 Hz.
+		return false;
 	}
 
 	isGuestPhysicsLocked() {
-		// Both clients act as symmetric thin renderers; server runs authoritative Box2D.
 		return this.phase === "playing";
 	}
 
@@ -255,19 +384,22 @@ class BasketRandomOnline {
 
 	shouldSkipRafTick(timestamp) {
 		if (!this.runtime) return false;
+		// Uncap display FPS during active matches! Throttle only when idle in lobby/room.
+		if (this.phase === "playing" && !this.isTabPaused()) {
+			return false;
+		}
 		const now = timestamp || performance.now();
 		if (!this.lastStepMs) {
 			this.lastStepMs = now;
 			return false;
 		}
 		const elapsed = now - this.lastStepMs;
-		if (elapsed < 15.1) return true;
-		this.lastStepMs = elapsed > 40 ? now : this.lastStepMs + FRAME_MS;
+		if (elapsed < 31) return true;
+		this.lastStepMs = now;
 		return false;
 	}
 
 	overrideKeyDown() {
-		// Server owns all gameplay simulation & jump triggers.
 		return false;
 	}
 
@@ -277,55 +409,211 @@ class BasketRandomOnline {
 		return null;
 	}
 
+	overrideEventVar(name) {
+		if (this.phase !== "playing" || !this.activeRoundConfig) return undefined;
+		if (Object.prototype.hasOwnProperty.call(this.activeRoundConfig, name)) {
+			return this.activeRoundConfig[name];
+		}
+		return undefined;
+	}
+
 	onZMoveToObject() {}
 
 	onAudioPlay() {}
 
 	onInterceptRestartLayout() {
-		// Server initiates all layout restarts via round-start.
 		return true;
+	}
+
+	async registerAccount({ username, nickname, password }) {
+		const res = await apiRequest("/api/auth/register", {
+			method: "POST",
+			body: { username, nickname, password }
+		});
+		if (res.ok && res.token && res.user) {
+			this.authToken = res.token;
+			this.user = res.user;
+			this.localName = res.user.nickname;
+			this._writeStorage(TOKEN_STORAGE_KEY, res.token);
+			this._writeStorage(NAME_STORAGE_KEY, res.user.nickname);
+			this.peer.updateAuth(this.authToken, this.localName);
+		}
+		return res;
+	}
+
+	async loginAccount({ username, password }) {
+		const res = await apiRequest("/api/auth/login", {
+			method: "POST",
+			body: { username, password }
+		});
+		if (res.ok && res.token && res.user) {
+			this.authToken = res.token;
+			this.user = res.user;
+			this.localName = res.user.nickname;
+			this._writeStorage(TOKEN_STORAGE_KEY, res.token);
+			this._writeStorage(NAME_STORAGE_KEY, res.user.nickname);
+			this.peer.updateAuth(this.authToken, this.localName);
+		}
+		return res;
+	}
+
+	async logoutAccount() {
+		const oldToken = this.authToken;
+		this.authToken = "";
+		this.user = null;
+		this.friendsData = { friends: [], incoming: [], outgoing: [] };
+		this._writeStorage(TOKEN_STORAGE_KEY, "");
+		this.peer.updateAuth("", this.localName);
+		if (oldToken) {
+			apiRequest("/api/auth/logout", { method: "POST", token: oldToken }).catch(() => {});
+		}
+	}
+
+	async updateNickname(nickname) {
+		if (!this.authToken) return { ok: false, error: "Sign in required." };
+		const res = await apiRequest("/api/auth/profile", {
+			method: "POST",
+			token: this.authToken,
+			body: { nickname }
+		});
+		if (res.ok && res.user) {
+			this.user = res.user;
+			this.localName = res.user.nickname;
+			this._writeStorage(NAME_STORAGE_KEY, res.user.nickname);
+			this.peer.updateAuth(this.authToken, this.localName);
+		}
+		return res;
+	}
+
+	async fetchLeaderboard() {
+		return apiRequest("/api/leaderboard", { token: this.authToken });
+	}
+
+	async fetchHistory() {
+		if (!this.authToken) return { ok: false, error: "Sign in required." };
+		return apiRequest("/api/history", { token: this.authToken });
+	}
+
+	async fetchFriends() {
+		if (!this.authToken) return { ok: false, error: "Sign in required." };
+		const res = await apiRequest("/api/friends", { token: this.authToken });
+		if (res.ok) {
+			this.friendsData = {
+				friends: res.friends || [],
+				incoming: res.incoming || [],
+				outgoing: res.outgoing || []
+			};
+		}
+		return res;
+	}
+
+	async addFriend(username) {
+		return apiRequest("/api/friends/request", {
+			method: "POST",
+			token: this.authToken,
+			body: { username }
+		});
+	}
+
+	async respondFriendRequest(userId, accept) {
+		return apiRequest("/api/friends/respond", {
+			method: "POST",
+			token: this.authToken,
+			body: { userId, accept }
+		});
+	}
+
+	async removeFriend(targetId) {
+		return apiRequest(`/api/friends/${encodeURIComponent(targetId)}`, {
+			method: "DELETE",
+			token: this.authToken
+		});
+	}
+
+	setGuestName(name) {
+		const safe = sanitizePlayerName(name, "Player");
+		this.localName = safe;
+		this._writeStorage(NAME_STORAGE_KEY, safe);
+		if (!this.user) {
+			this.peer.updateAuth(this.authToken, safe);
+		}
+		return safe;
 	}
 
 	createLobby(playerName) {
 		this.soundPlayer.unlock();
-		this._resetPeer();
-		this.localName = sanitizePlayerName(playerName, "Player 1");
-		this.hostName = this.localName;
-		this.guestName = "Opponent";
-		this.peer = new OnlinePeer();
+		this._clearMatchBuffers();
+		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
+		this.localName = displayName;
 		this.role = "host";
 		this.pin = "";
-		this.phase = "lobby";
-		this._wirePeer();
-		this.peer.hostRoom(this.localName);
-		return "";
+		this.phase = "room";
+		this.pendingJoinPin = "";
+		this.peer.connect({ token: this.authToken, guestName: displayName });
+		this.peer.hostRoom(displayName);
 	}
 
-	joinLobby(pin, playerName) {
+	joinByPin(pin, playerName) {
 		this.soundPlayer.unlock();
-		this._resetPeer();
-		this.localName = sanitizePlayerName(playerName, "Player 2");
-		this.guestName = this.localName;
-		this.hostName = "Host";
-		this.peer = new OnlinePeer();
+		this._clearMatchBuffers();
+		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
+		this.localName = displayName;
 		this.role = "guest";
 		this.pin = String(pin).trim();
-		this.phase = "lobby";
-		this._wirePeer();
-		this.peer.joinRoom(this.pin, this.localName);
+		this.pendingJoinPin = "";
+		this.peer.connect({ token: this.authToken, guestName: displayName });
+		this.peer.joinRoom(this.pin, displayName);
+	}
+
+	requestJoinRoom(pin, playerName) {
+		this.soundPlayer.unlock();
+		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
+		this.localName = displayName;
+		this.pendingJoinPin = String(pin).trim();
+		this.peer.connect({ token: this.authToken, guestName: displayName });
+		this.peer.requestJoinRoom(this.pendingJoinPin, displayName);
+	}
+
+	cancelPendingJoin() {
+		if (this.pendingJoinPin) {
+			this.peer.cancelJoinRequest(this.pendingJoinPin);
+			this.pendingJoinPin = "";
+		}
+		this.ui?.renderRoomsList?.(this.roomsList, "");
+	}
+
+	respondJoinRequest(requestId, accept) {
+		this.peer.respondJoinRequest(requestId, accept);
+	}
+
+	inviteFriend(targetUserId) {
+		this.peer.inviteFriend(targetUserId);
+	}
+
+	updateSettings(nextSettings) {
+		if (this.role !== "host" || this.phase !== "room") return;
+		this.peer.updateRoomSettings(nextSettings);
+	}
+
+	kickGuest() {
+		if (this.role !== "host" || this.phase !== "room") return;
+		this.peer.kickGuest();
 	}
 
 	leaveLobbyOrMatch() {
-		if (this.peer && this.peer.connected) {
-			this.peer.sendReliable("leave", {});
-		}
-		this._resetPeer();
+		this.wantAutoFullscreen = false;
+		this._clearMatchBuffers();
+		this.peer.leaveRoom();
 		this.role = null;
 		this.pin = "";
+		this.hostMeta = null;
+		this.guestMeta = null;
 		this.phase = "lobby";
 		this.localAway = false;
 		this.remoteAway = false;
-		this.ui?.setTabPause(false);
+		this.activeEmotes.left = null;
+		this.activeEmotes.right = null;
+		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
 		this._applyLobbyPause();
 	}
@@ -334,57 +622,57 @@ class BasketRandomOnline {
 		return {
 			role: this.role,
 			pin: this.pin,
-			hostName: this.hostName,
-			guestName: this.guestName,
+			phase: this.phase,
+			hostSide: this.hostSide,
+			host: this.hostMeta || { name: this.localName, flag: this.flag, device: "Desktop", rttMs: this.myRttMs, tier: this.user?.tier || "Guest" },
+			guest: this.guestMeta,
+			hostName: this.hostMeta?.name || this.localName,
+			guestName: this.guestMeta?.name || "",
 			hostReady: true,
 			guestReady: this.role === "guest" ? this.localRoomReady : this.remoteRoomReady,
 			remoteJoined: this.remoteHelloReceived,
-			transportMode: "server",
-			rttMs: this.peer?.rttMs || 0
+			settings: this.roomSettings,
+			rttMs: this.myRttMs
 		};
 	}
 
 	getRemoteName() {
-		return this.role === "host" ? this.guestName : this.hostName;
+		return this.role === "host" ? (this.guestMeta?.name || "Opponent") : (this.hostMeta?.name || "Host");
 	}
 
 	hostStartMatch() {
 		this.soundPlayer.unlock();
-		if (this.role !== "host" || this.phase !== "room" || !this.peer?.connected) return;
+		if (this.role !== "host" || this.phase !== "room" || !this.peer.connected) return;
+		this.wantAutoFullscreen = true;
+		this.tryEnterFullscreen();
 		this.peer.sendReliable("start-match", {});
 	}
 
 	toggleRoomReady() {
 		this.soundPlayer.unlock();
-		if (this.role !== "guest" || this.phase !== "room" || !this.peer?.connected) return;
+		if (this.role !== "guest" || this.phase !== "room" || !this.peer.connected) return;
+		this.wantAutoFullscreen = true;
 		this.peer.sendReliable("room-ready", {});
 	}
 
 	returnToRoom() {
-		if (this.phase !== "gameover" || !this.peer?.connected) return;
+		if (this.phase !== "gameover" || !this.peer.connected) return;
 		this.peer.sendReliable("back-to-room", {});
-	}
-
-	_enterRoomFromMatch() {
-		this.phase = "room";
-		this.localRoomReady = false;
-		this.remoteRoomReady = false;
-		this.localRematchReady = false;
-		this.remoteRematchReady = false;
-		this.localAway = false;
-		this.remoteAway = false;
-		this.ui?.setTabPause(false);
-		this.ui?.hideNameTags?.();
-		this._applyLobbyPause();
-		this.ui?.enterRoom?.(this.getRoomState());
 	}
 
 	requestRematch() {
 		this.soundPlayer.unlock();
-		if (this.phase !== "gameover" || !this.peer || !this.peer.connected || this.localRematchReady) return;
+		if (this.phase !== "gameover" || !this.peer.connected || this.localRematchReady) return;
+		this.wantAutoFullscreen = true;
+		this.tryEnterFullscreen();
 		this.localRematchReady = true;
 		this.peer.sendReliable("rematch-vote", { ready: true });
 		this.ui?.updateRematchState?.(this.localRematchReady, this.remoteRematchReady, this.getRemoteName());
+	}
+
+	sendEmote(emoji) {
+		if (this.phase !== "playing" || !this.peer.connected) return;
+		this.peer.sendEmote(emoji);
 	}
 
 	_clearAllInputs() {
@@ -397,15 +685,7 @@ class BasketRandomOnline {
 		}
 	}
 
-	_resetPeer() {
-		if (this.keepaliveTimer) {
-			clearInterval(this.keepaliveTimer);
-			this.keepaliveTimer = null;
-		}
-		if (this.peer) {
-			this.peer.close();
-			this.peer = null;
-		}
+	_clearMatchBuffers() {
 		this._clearAllInputs();
 		this.snapshots.length = 0;
 		this.hasRenderTick = false;
@@ -421,70 +701,216 @@ class BasketRandomOnline {
 		this.remoteRematchReady = false;
 		this.localAway = false;
 		this.remoteAway = false;
+		this.activeEmotes.left = null;
+		this.activeEmotes.right = null;
 	}
 
 	_wirePeer() {
-		this.peer.onStatus = (msg) => {
-			this.ui?.setStatus(msg);
+		this.peer.onConnectionState = (connected) => {
+			this.ui?.updateServerConnection?.(connected, this.myRttMs);
 		};
-		this.peer.onPinAssigned = (pin) => {
-			this.pin = pin;
-			this.ui?.setPin?.(pin);
+
+		this.peer.onWelcome = (msg) => {
+			if (msg.user) {
+				this.user = msg.user;
+				this.localName = msg.user.nickname;
+				this._writeStorage(NAME_STORAGE_KEY, msg.user.nickname);
+			} else if (this.authToken) {
+				// Stored token expired/invalidated on server
+				this.authToken = "";
+				this.user = null;
+				this._writeStorage(TOKEN_STORAGE_KEY, "");
+			}
+			this.flag = msg.flag || "🌐";
+			this.roomsList = Array.isArray(msg.rooms) ? msg.rooms : [];
+			if (msg.friends) {
+				this.friendsData = msg.friends;
+			}
+			this.ui?.onWelcome?.({
+				user: this.user,
+				flag: this.flag,
+				rooms: this.roomsList,
+				friends: this.friendsData
+			});
 		};
-		this.peer.onError = (msg) => {
-			this.phase = "lobby";
-			this.ui?.setTabPause(false);
-			this.ui?.hideNameTags?.();
-			this._applyLobbyPause();
-			this._resetPeer();
+
+		this.peer.onRoomsList = (rooms) => {
+			this.roomsList = Array.isArray(rooms) ? rooms : [];
+			this.ui?.renderRoomsList?.(this.roomsList, this.pendingJoinPin);
+		};
+
+		this.peer.onProfileUpdate = (user) => {
+			if (user) {
+				this.user = user;
+				this.localName = user.nickname;
+				this.ui?.onProfileUpdate?.(user);
+			}
+		};
+
+		this.peer.onFriendsUpdate = (friends) => {
+			this.friendsData = {
+				friends: friends.friends || [],
+				incoming: friends.incoming || [],
+				outgoing: friends.outgoing || []
+			};
+			this.ui?.onFriendsUpdate?.(this.friendsData);
+		};
+
+		this.peer.onRoomCreated = (msg) => {
+			this.role = "host";
+			this.pin = String(msg.pin || "");
+			this.phase = "room";
+			this.ui?.enterRoom?.(this.getRoomState());
+		};
+
+		this.peer.onRoomState = (msg) => {
+			this.pin = msg.pin || this.pin;
+			this.hostSide = msg.hostSide === "left" ? "left" : "right";
+			this.mySide = this.role === "host" ? this.hostSide : (this.hostSide === "left" ? "right" : "left");
+			this.hostMeta = msg.host || null;
+			this.guestMeta = msg.guest || null;
+			this.remoteHelloReceived = Boolean(msg.remoteJoined);
+			if (msg.settings) this.roomSettings = msg.settings;
+			this.winScore = this.roomSettings?.winScore || 5;
+
+			if (this.role === "host") {
+				this.remoteRoomReady = Boolean(msg.guestReady);
+				this.localRoomReady = true;
+			} else {
+				this.localRoomReady = Boolean(msg.guestReady);
+				this.remoteRoomReady = true;
+			}
+
+			if (this.phase !== "playing" && this.phase !== "gameover") {
+				const enterNeeded = this.phase !== "room";
+				this.phase = "room";
+				if (enterNeeded) this.ui?.enterRoom?.(this.getRoomState());
+				else this.ui?.updateRoom?.(this.getRoomState());
+			}
+		};
+
+		this.peer.onJoinRequest = (msg) => {
+			this.ui?.addJoinRequest?.(msg);
+		};
+
+		this.peer.onJoinRequestExpired = (msg) => {
+			this.ui?.removeJoinRequest?.(msg.requestId);
+		};
+
+		this.peer.onJoinRequestResult = (msg) => {
+			if (this.pendingJoinPin === msg.pin) {
+				this.pendingJoinPin = "";
+			}
+			this.ui?.renderRoomsList?.(this.roomsList, "");
+			if (!msg.accepted) {
+				this.role = null;
+				this.pin = "";
+				this.ui?.showToast?.(msg.reason || "Join request declined.", "error");
+			}
+		};
+
+		this.peer.onMatchInvite = (msg) => {
+			this.ui?.showMatchInvite?.(msg);
+		};
+
+		this.peer.onKicked = (reason) => {
+			this._clearMatchBuffers();
 			this.role = null;
-			this.ui?.showError(msg);
-		};
-		this.peer.onDisconnected = (reason) => {
+			this.pin = "";
+			this.hostMeta = null;
+			this.guestMeta = null;
 			this.phase = "lobby";
-			this.ui?.setTabPause(false);
-			this.ui?.hideNameTags?.();
 			this._applyLobbyPause();
-			this._resetPeer();
-			this.role = null;
-			this.ui?.onDisconnected(reason);
+			this.ui?.enterLobby?.();
+			this.ui?.showError?.(reason || "You were removed by the host.");
 		};
-		this.peer.onRtt = (ms) => {
-			this.ui?.updateHud(ms, this.currentFps, "server");
-			if (this.phase === "room") {
+
+		this.peer.onGuestLeft = (reason) => {
+			if (this.phase === "playing" || this.phase === "gameover") {
+				this._clearMatchBuffers();
+				this.guestMeta = null;
+				this.remoteHelloReceived = false;
+				this.phase = "room";
+				this.ui?.setTabPause?.(false);
+				this.ui?.hideNameTags?.();
+				this._applyLobbyPause();
+				this.ui?.enterRoom?.(this.getRoomState());
+				this.ui?.showToast?.(reason || "Opponent left the room.", "info");
+			} else {
+				this.guestMeta = null;
+				this.remoteHelloReceived = false;
+				this.remoteRoomReady = false;
 				this.ui?.updateRoom?.(this.getRoomState());
 			}
 		};
-		this.peer.onConnected = () => {
-			this._startInputKeepalive();
+
+		this.peer.onNotice = (msg) => {
+			if (msg) this.ui?.showToast?.(msg, "info");
 		};
+
+		this.peer.onError = (msg) => {
+			if (this.phase === "playing" || this.phase === "gameover") {
+				this.leaveLobbyOrMatch();
+				this.ui?.enterLobby?.();
+			}
+			this.ui?.showError?.(msg);
+		};
+
+		this.peer.onDisconnected = (reason) => {
+			this._clearMatchBuffers();
+			this.role = null;
+			this.pin = "";
+			this.phase = "lobby";
+			this.ui?.setTabPause?.(false);
+			this.ui?.hideNameTags?.();
+			this._applyLobbyPause();
+			this.ui?.onDisconnected?.(reason);
+		};
+
+		this.peer.onRtt = (ms) => {
+			this.myRttMs = ms | 0;
+			this.ui?.updateServerConnection?.(this.peer.connected, this.myRttMs);
+			if (this.phase === "playing") {
+				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
+			} else if (this.phase === "room") {
+				if (this.role === "host" && this.hostMeta) this.hostMeta.rttMs = this.myRttMs;
+				else if (this.role === "guest" && this.guestMeta) this.guestMeta.rttMs = this.myRttMs;
+				this.ui?.updateRoom?.(this.getRoomState());
+			}
+		};
+
+		this.peer.onLatencySync = (msg) => {
+			const hRtt = msg.hostRttMs | 0;
+			const gRtt = msg.guestRttMs | 0;
+			if (this.hostMeta) this.hostMeta.rttMs = hRtt;
+			if (this.guestMeta) this.guestMeta.rttMs = gRtt;
+			this.oppRttMs = this.role === "host" ? gRtt : hRtt;
+			if (this.phase === "playing") {
+				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
+			} else if (this.phase === "room") {
+				this.ui?.updateRoom?.(this.getRoomState());
+			}
+		};
+
+		this.peer.onEmote = (msg) => {
+			if (this.phase !== "playing") return;
+			const side = msg.side === "left" ? "left" : "right";
+			this.activeEmotes[side] = {
+				emoji: String(msg.emoji || ""),
+				expiresAt: performance.now() + 2200
+			};
+		};
+
 		this.peer.onFastMessage = (msgType, dv) => {
 			if (msgType === MSG_STATE && this.phase === "playing") {
 				this._onServerReceiveState(dv);
 			}
 		};
+
 		this.peer.onReliableMessage = (msg) => {
 			if (!msg || !msg.type) return;
 
-			if (msg.type === "room-state") {
-				this.pin = msg.pin || this.pin;
-				this.hostName = sanitizePlayerName(msg.hostName, "Host");
-				this.guestName = sanitizePlayerName(msg.guestName, "Opponent");
-				this.remoteHelloReceived = Boolean(msg.remoteJoined);
-				if (this.role === "host") {
-					this.remoteRoomReady = Boolean(msg.guestReady);
-					this.localRoomReady = true;
-				} else {
-					this.localRoomReady = Boolean(msg.guestReady);
-					this.remoteRoomReady = true;
-				}
-				if (msg.phase === "room" && this.phase !== "room") {
-					this.phase = "room";
-					this.ui?.enterRoom?.(this.getRoomState());
-				} else if (this.phase === "room") {
-					this.ui?.updateRoom?.(this.getRoomState());
-				}
-			} else if (msg.type === "back-to-room") {
+			if (msg.type === "back-to-room") {
 				if (this.phase === "gameover") {
 					this._enterRoomFromMatch();
 				}
@@ -503,7 +929,7 @@ class BasketRandomOnline {
 			} else if (msg.type === "goal-scored") {
 				this._onServerGoalScored(msg);
 			} else if (msg.type === "match-over") {
-				this._onMatchOver(msg.winner, msg.p1Score, msg.p2Score);
+				this._onMatchOver(msg);
 			} else if (msg.type === "tab-pause") {
 				const hostAway = Boolean(msg.hostAway);
 				const guestAway = Boolean(msg.guestAway);
@@ -511,21 +937,40 @@ class BasketRandomOnline {
 				this.remoteAway = this.role === "host" ? guestAway : hostAway;
 				this._updateTabPauseState();
 			} else if (msg.type === "opponent-left") {
+				this._clearMatchBuffers();
+				this.role = null;
+				this.pin = "";
+				this.hostMeta = null;
+				this.guestMeta = null;
 				this.phase = "lobby";
-				this.ui?.setTabPause(false);
+				this.ui?.setTabPause?.(false);
 				this.ui?.hideNameTags?.();
 				this._applyLobbyPause();
-				this._resetPeer();
-				this.role = null;
-				this.ui?.onDisconnected(msg.reason || "Opponent left the room.");
+				this.ui?.onDisconnected?.(msg.reason || "Host closed the room.");
 			}
 		};
+	}
+
+	_enterRoomFromMatch() {
+		this._clearMatchBuffers();
+		this.phase = "room";
+		this.ui?.setTabPause?.(false);
+		this.ui?.hideNameTags?.();
+		this._applyLobbyPause();
+		this.ui?.enterRoom?.(this.getRoomState());
 	}
 
 	_onServerRoundStart(msg) {
 		if (!this.runtime) return;
 		const gv = this.runtime.globalVars;
 		this.roundId = msg.roundId & 0xff;
+		this.hostSide = msg.hostSide === "left" ? "left" : "right";
+		this.mySide = this.role === "host" ? this.hostSide : (this.hostSide === "left" ? "right" : "left");
+		this.leftName = sanitizePlayerName(msg.leftName, "Left");
+		this.rightName = sanitizePlayerName(msg.rightName, "Right");
+		this.winScore = msg.winScore || 5;
+		this.activeRoundConfig = msg.roundConfig || null;
+
 		gv.p1Score = msg.p1Score | 0;
 		gv.p2Score = msg.p2Score | 0;
 		gv.goal = 0;
@@ -555,10 +1000,22 @@ class BasketRandomOnline {
 		this.pendingSeed = msg.seed >>> 0;
 		this.phase = "playing";
 
-		this.ui?.enterMatch(this.role, this.pin, this.localName);
+		if (this.wantAutoFullscreen) {
+			this.tryEnterFullscreen();
+		}
+
+		this.ui?.enterMatch?.({
+			side: this.mySide,
+			pin: this.pin,
+			localName: this.localName,
+			winScore: this.winScore,
+			myRttMs: this.myRttMs,
+			oppRttMs: this.oppRttMs,
+			fps: this.currentFps
+		});
 		this._triggerSeededLayoutRestart(this.pendingSeed);
 
-		if (this.localAway && this.peer?.connected) {
+		if (this.localAway && this.peer.connected) {
 			this.peer.sendReliable("player-away", { away: true });
 		}
 	}
@@ -639,7 +1096,9 @@ class BasketRandomOnline {
 			this.currentFps = Math.round((this.fpsFrames * 1000) / spanMs);
 			this.fpsFrames = 0;
 			this.fpsLastMs = now;
-			this.ui?.updateHud(this.peer?.rttMs || 0, this.currentFps, "server");
+			if (this.phase === "playing") {
+				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
+			}
 		}
 
 		this._cleanupOriginalUI(runtime);
@@ -689,7 +1148,22 @@ class BasketRandomOnline {
 			const [x, y] = layer.layerToCssPx((bb.left + bb.right) * 0.5, bb.top - 4);
 			coords[i] = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 		}
-		this.ui?.updateNameTags?.(coords, this.hostName, this.guestName);
+
+		const now = performance.now();
+		if (this.activeEmotes.left && now > this.activeEmotes.left.expiresAt) {
+			this.activeEmotes.left = null;
+		}
+		if (this.activeEmotes.right && now > this.activeEmotes.right.expiresAt) {
+			this.activeEmotes.right = null;
+		}
+
+		this.ui?.updateNameTags?.({
+			coords,
+			leftName: this.leftName,
+			rightName: this.rightName,
+			mySide: this.mySide,
+			emotes: this.activeEmotes
+		});
 	}
 
 	_onServerReceiveState(dv) {
@@ -709,7 +1183,6 @@ class BasketRandomOnline {
 
 		if (snap.soundBits && snap.tick !== this.lastSoundTick) {
 			this.lastSoundTick = snap.tick;
-			// Skip goasoc (128) if goalText already triggered it for this round
 			const skipMask = this.goalPlayedForRound === this.roundId ? 128 : 0;
 			this.soundPlayer.playBits(snap.soundBits, skipMask);
 
@@ -739,7 +1212,6 @@ class BasketRandomOnline {
 	}
 
 	_tickClientRender(runtime, now) {
-		// Wait until Tick 1's OnLayoutStart finishes pinning outlines & skins before disabling sim groups
 		if (this.roundTicksElapsed < 2) return;
 
 		if (this.clientGroupsLockedForRound !== this.roundId) {
@@ -823,7 +1295,6 @@ class BasketRandomOnline {
 			inst.y = lerp(p0.y, p1.y, alpha);
 			inst.angle = angleLerp(p0.a, p1.a, alpha);
 		}
-		// playerLine & headLine update natively in Construct 3 Pin.Tick2() right after onTick().
 
 		const serverTs = s1.timeScale;
 		if (!this.isTabPaused()) {
@@ -928,6 +1399,23 @@ class BasketRandomOnline {
 		}
 	}
 
+	_applyScoreColors(runtime) {
+		const bgs = runtime.objects.scoreBG?.getAllInstances() || [];
+		for (const bg of bgs) {
+			bg.isVisible = true;
+			bg.animationFrame = 0; // base grey sprite
+			const isLeftTag = bg.instVars?.which === 0;
+			const isMyTag = (isLeftTag && this.mySide === "left") || (!isLeftTag && this.mySide === "right");
+			try {
+				if (isMyTag) {
+					bg.colorRgb = this.mySide === "left" ? [1, 0.28, 0.28] : [0.3, 0.62, 1];
+				} else {
+					bg.colorRgb = [1, 1, 1]; // keep opponent score tag grey
+				}
+			} catch (_) {}
+		}
+	}
+
 	_syncScoreboardUI(runtime, p1Score, p2Score) {
 		const fonts = runtime.objects.fontWonder?.getAllInstances() || [];
 		for (const f of fonts) {
@@ -938,27 +1426,33 @@ class BasketRandomOnline {
 				f.text = String(p2Score);
 			}
 		}
-		const bgs = runtime.objects.scoreBG?.getAllInstances() || [];
-		for (const bg of bgs) {
-			bg.isVisible = true;
-			bg.animationFrame = 0;
-		}
+		this._applyScoreColors(runtime);
 	}
 
-	_onMatchOver(winner, p1Score, p2Score) {
+	_onMatchOver(msg) {
 		this.phase = "gameover";
 		this.localAway = false;
 		this.remoteAway = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
 		this._clearAllInputs();
-		this.ui?.setTabPause(false);
+		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
 		if (this.runtime) {
 			this.runtime.timeScale = 0;
-			this._syncScoreboardUI(this.runtime, p1Score, p2Score);
+			this._syncScoreboardUI(this.runtime, msg.p1Score, msg.p2Score);
 		}
-		this.ui?.showGameOver(winner, p1Score, p2Score, this.role, this.hostName, this.guestName);
+		this.ui?.showGameOver?.({
+			winner: msg.winner,
+			winnerSide: msg.winnerSide,
+			winnerRole: msg.winnerRole,
+			mySide: this.mySide,
+			role: this.role,
+			p1Score: msg.p1Score,
+			p2Score: msg.p2Score,
+			leftName: msg.leftName || this.leftName,
+			rightName: msg.rightName || this.rightName
+		});
 	}
 
 	_applyLobbyPause() {
@@ -1004,11 +1498,7 @@ class BasketRandomOnline {
 
 		const fonts = runtime.objects.fontWonder?.getAllInstances() || [];
 		for (const f of fonts) f.isVisible = true;
-		const bgs = runtime.objects.scoreBG?.getAllInstances() || [];
-		for (const bg of bgs) {
-			bg.isVisible = true;
-			bg.animationFrame = 0;
-		}
+		this._applyScoreColors(runtime);
 	}
 
 	_setGroupsActive(names, active) {
@@ -1023,7 +1513,7 @@ class BasketRandomOnline {
 
 	_updateTabPauseState() {
 		if (this.phase !== "playing") {
-			this.ui?.setTabPause(false);
+			this.ui?.setTabPause?.(false);
 			return;
 		}
 		const paused = this.localAway || this.remoteAway;
@@ -1035,13 +1525,13 @@ class BasketRandomOnline {
 				}
 				this.runtime.timeScale = 0;
 			}
-			this.ui?.setTabPause(true, this.localAway, this.remoteAway);
+			this.ui?.setTabPause?.(true, this.localAway, this.remoteAway);
 		} else {
 			this.lastStepMs = 0;
 			if (this.runtime) {
 				this.runtime.timeScale = this.pauseSavedTimeScale || 1;
 			}
-			this.ui?.setTabPause(false);
+			this.ui?.setTabPause?.(false);
 		}
 	}
 
@@ -1051,8 +1541,8 @@ class BasketRandomOnline {
 			const away = document.visibilityState !== "visible";
 			if (away === this.localAway) return;
 			this.localAway = away;
-			this.peer?.sendReliable("player-away", { away });
-			if (away && this.peer?.connected) {
+			this.peer.sendReliable("player-away", { away });
+			if (away && this.peer.connected) {
 				this._clearAllInputs();
 				this._sendInputNow();
 			}
@@ -1065,21 +1555,26 @@ class BasketRandomOnline {
 			e.code === "Space" || e.code === "KeyW" || e.code === "ArrowUp";
 
 		const isBlockedTarget = (target) => {
+			const shell = document.getElementById("app-shell");
+			if (shell && !shell.hidden) return true;
 			if (document.querySelector("dialog[open]")) return true;
 			if (!target || !target.closest) return false;
-			return Boolean(target.closest("dialog, button, input, a, .hud-interactive"));
+			return Boolean(target.closest("dialog, button, input, select, label, a, .hud-interactive"));
 		};
 
 		const recomputeLocalJump = () => {
+			const shell = document.getElementById("app-shell");
+			const shellOpen = shell && !shell.hidden;
 			const next =
 				this.phase === "playing" &&
 				!this.isTabPaused() &&
+				!shellOpen &&
 				!document.querySelector("dialog[open]") &&
 				(this.localKeysDown.size > 0 || this.localPointerDown);
 			if (next !== this.localJump) {
 				this.localJump = next;
 				this.soundPlayer.unlock();
-				if (this.peer?.connected) {
+				if (this.peer.connected) {
 					this._sendInputNow();
 				}
 			}
@@ -1088,8 +1583,20 @@ class BasketRandomOnline {
 		window.addEventListener("keydown", (e) => {
 			if (this.phase !== "playing" || this.isTabPaused()) return;
 			if (isBlockedTarget(e.target)) return;
+
+			if (e.code >= "Digit1" && e.code <= "Digit6") {
+				const idx = Number(e.code.slice(5)) - 1;
+				if (QUICK_EMOTES[idx]) {
+					this.sendEmote(QUICK_EMOTES[idx]);
+					return;
+				}
+			}
+
 			if (isJumpKey(e)) {
 				e.preventDefault();
+				if (this.wantAutoFullscreen && !document.fullscreenElement) {
+					this.tryEnterFullscreen();
+				}
 				if (!this.localKeysDown.has(e.code)) {
 					this.localKeysDown.add(e.code);
 					recomputeLocalJump();
@@ -1106,6 +1613,9 @@ class BasketRandomOnline {
 		window.addEventListener("pointerdown", (e) => {
 			if (this.phase !== "playing" || this.isTabPaused()) return;
 			if (isBlockedTarget(e.target)) return;
+			if (this.wantAutoFullscreen && !document.fullscreenElement) {
+				this.tryEnterFullscreen();
+			}
 			this.localPointerDown = true;
 			recomputeLocalJump();
 		});
@@ -1126,7 +1636,7 @@ class BasketRandomOnline {
 	}
 
 	_sendInputNow() {
-		if (!this.peer?.connected || (this.role !== "host" && this.role !== "guest")) return;
+		if (!this.peer.connected || (this.role !== "host" && this.role !== "guest")) return;
 		this.inputSeq = (this.inputSeq + 1) & 0xffff;
 		this.inputHistoryBits = ((this.inputHistoryBits << 1) | (this.localJump ? 1 : 0)) & 0xff;
 		const slot = this.role === "host" ? 1 : 2;
@@ -1142,7 +1652,7 @@ class BasketRandomOnline {
 	_startInputKeepalive() {
 		if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
 		this.keepaliveTimer = setInterval(() => {
-			if (this.phase !== "playing" || this.isTabPaused() || !this.peer?.connected) return;
+			if (this.phase !== "playing" || this.isTabPaused() || !this.peer.connected) return;
 			if (this.localJump) {
 				this._sendInputNow();
 			}

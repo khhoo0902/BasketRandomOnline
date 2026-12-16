@@ -5,7 +5,7 @@ const path = require("path");
 const vm = require("vm");
 const { SOUND_BITS } = require("./protocol");
 
-const ALWAYS_DISABLED_GROUPS = ["Menu", "MoreGamesButtons", "RHM_ADS", "CPU", "Trail"];
+const ALWAYS_DISABLED_GROUPS = ["Menu", "MoreGamesButtons", "RHM_ADS", "CPU", "Trail", "End"];
 
 const CLUTTER_OBJECTS = [
 	"title",
@@ -206,6 +206,7 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 	let roundTicksElapsed = 0;
 	let groupsLockedRound = -1;
 	let activeRoundId = 0;
+	let activeRoundConfig = null;
 	let destroyed = false;
 
 	const timers = new Set();
@@ -426,6 +427,13 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 			return false;
 		},
 		overrideTouchObject: () => false,
+		overrideEventVar: (name) => {
+			if (!activeRoundConfig) return undefined;
+			if (Object.prototype.hasOwnProperty.call(activeRoundConfig, name)) {
+				return activeRoundConfig[name];
+			}
+			return undefined;
+		},
 		onZMoveToObject: (inst, where, objectClass) => {
 			if (!inst || !objectClass || where !== 1) return;
 			const instName = inst.GetObjectClass?.().GetName?.();
@@ -586,9 +594,10 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 	let ticking = false;
 
 	return {
-		startRound(roundId, seed, resetScores) {
+		startRound(roundId, seed, resetScores, roundConfig = null) {
 			if (destroyed || !publicRuntime || !internalRuntime) return;
 			activeRoundId = roundId & 0xff;
+			activeRoundConfig = roundConfig && typeof roundConfig === "object" ? { ...roundConfig } : null;
 			pendingSeed = seed >>> 0;
 			const gv = publicRuntime.globalVars;
 			if (resetScores) {

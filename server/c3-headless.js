@@ -196,9 +196,29 @@ function createDummyCanvasManager() {
 	};
 }
 
-async function createHeadlessGame(rootDir, callbacks = {}) {
+const PART_NAMES = [
+	"body",
+	"body2",
+	"body3",
+	"body4",
+	"head",
+	"head2",
+	"head3",
+	"head4",
+	"arm",
+	"arm2",
+	"arm3",
+	"arm4"
+];
+
+function isInstAlive(inst) {
+	return Boolean(inst && !inst.wasDestroyed);
+}
+
+async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 	const assets = getAssets(rootDir);
 
+	let activeCallbacks = initialCallbacks && typeof initialCallbacks === "object" ? initialCallbacks : {};
 	let rightJump = false;
 	let leftJump = false;
 	let pendingSeed = (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0;
@@ -208,7 +228,26 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 	let groupsLockedRound = -1;
 	let activeRoundId = 0;
 	let activeRoundConfig = null;
+	let internalSimTimeMs = 1000;
 	let destroyed = false;
+
+	const cachedRefs = {
+		parts: new Array(12).fill(null),
+		ball: null,
+		leftRim: null,
+		rightRim: null,
+		leftNet: null,
+		rightNet: null
+	};
+
+	function invalidateCachedRefs() {
+		cachedRefs.parts.fill(null);
+		cachedRefs.ball = null;
+		cachedRefs.leftRim = null;
+		cachedRefs.rightRim = null;
+		cachedRefs.leftNet = null;
+		cachedRefs.rightNet = null;
+	}
 
 	const timers = new Set();
 	const intervals = new Set();
@@ -470,14 +509,14 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 			}
 		},
 		onInterceptRestartLayout: () => {
-			if (callbacks.onRequestNextRound) {
-				callbacks.onRequestNextRound();
+			if (activeCallbacks.onRequestNextRound) {
+				activeCallbacks.onRequestNextRound();
 				return true;
 			}
 			return false;
 		},
 		onPostTick: () => {
-			callbacks.onPostTick?.();
+			activeCallbacks.onPostTick?.();
 		}
 	};
 
@@ -541,6 +580,7 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 		const gameLayout = runtime.getLayout("game");
 		if (gameLayout) {
 			gameLayout.addEventListener("beforelayoutstart", () => {
+				invalidateCachedRefs();
 				apply60HzPhysicsVars(gv);
 				gv.menu = 1;
 				gv.CPU = 0;
@@ -552,6 +592,7 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 				setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
 			});
 			gameLayout.addEventListener("afterlayoutstart", () => {
+				invalidateCachedRefs();
 				roundTicksElapsed = 0;
 				ballZMode = 5;
 				soundBitsThisTick = 0;
@@ -606,8 +647,30 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 	let ticking = false;
 
 	return {
+		setCallbacks(nextCallbacks = {}) {
+			activeCallbacks = nextCallbacks && typeof nextCallbacks === "object" ? nextCallbacks : {};
+		},
+
+		isDestroyed() {
+			return destroyed;
+		},
+
+		parkForPool() {
+			if (destroyed) return;
+			activeCallbacks = {};
+			rightJump = false;
+			leftJump = false;
+			activeRoundConfig = null;
+			soundBitsThisTick = 0;
+			invalidateCachedRefs();
+			if (publicRuntime) {
+				publicRuntime.timeScale = 0;
+			}
+		},
+
 		startRound(roundId, seed, resetScores, roundConfig = null) {
 			if (destroyed || !publicRuntime || !internalRuntime) return;
+			invalidateCachedRefs();
 			activeRoundId = roundId & 0xff;
 			activeRoundConfig = roundConfig && typeof roundConfig === "object" ? { ...roundConfig } : null;
 			pendingSeed = seed >>> 0;
@@ -668,8 +731,15 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 					groupsLockedRound = activeRoundId;
 					setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
 				}
-				cleanupOriginalUI(publicRuntime);
-				await rt.Tick(simTimeMs, false, "skip-render");
+				if (roundTicksElapsed <= 2) {
+					cleanupOriginalUI(publicRuntime);
+				}
+				if (typeof simTimeMs === "number" && Number.isFinite(simTimeMs) && simTimeMs > internalSimTimeMs) {
+					internalSimTimeMs = simTimeMs;
+				} else {
+					internalSimTimeMs += 1000 / 60;
+				}
+				await rt.Tick(internalSimTimeMs, false, "skip-render");
 				return true;
 			} finally {
 				ticking = false;
@@ -692,22 +762,12 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 		readState(roundId, tick, nowMs) {
 			const gv = publicRuntime.globalVars;
 			const objs = publicRuntime.objects;
-			const parts = [
-				objs.body?.getFirstInstance(),
-				objs.body2?.getFirstInstance(),
-				objs.body3?.getFirstInstance(),
-				objs.body4?.getFirstInstance(),
-				objs.head?.getFirstInstance(),
-				objs.head2?.getFirstInstance(),
-				objs.head3?.getFirstInstance(),
-				objs.head4?.getFirstInstance(),
-				objs.arm?.getFirstInstance(),
-				objs.arm2?.getFirstInstance(),
-				objs.arm3?.getFirstInstance(),
-				objs.arm4?.getFirstInstance()
-			];
 			for (let i = 0; i < 12; i++) {
-				const inst = parts[i];
+				let inst = cachedRefs.parts[i];
+				if (!isInstAlive(inst)) {
+					inst = objs[PART_NAMES[i]]?.getFirstInstance() || null;
+					cachedRefs.parts[i] = inst;
+				}
 				const t = txTransforms[i];
 				if (inst) {
 					t.x = inst.x;
@@ -716,7 +776,11 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 				}
 			}
 
-			const ball = objs.balls?.getFirstInstance();
+			let ball = cachedRefs.ball;
+			if (!isInstAlive(ball)) {
+				ball = objs.balls?.getFirstInstance() || null;
+				cachedRefs.ball = ball;
+			}
 			const zMode = ballZMode & 7;
 			let flags =
 				(gv.P1Control ? 1 : 0) |
@@ -751,25 +815,34 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 				txState.layoutScale = publicRuntime.layout.scale;
 			}
 
-			const rims = objs.potaSprite?.getAllInstances() || [];
-			for (let i = 0; i < rims.length; i++) {
-				const r = rims[i];
-				if (r.instVars?.which === 0) txState.leftRimA = r.angle;
-				else if (r.instVars?.which === 1) txState.rightRimA = r.angle;
-			}
-
-			const nets = objs.potaFile?.getAllInstances() || [];
-			for (let i = 0; i < nets.length; i++) {
-				const n = nets[i];
-				if (n.instVars?.which === 0) {
-					txState.leftNetA = n.angle;
-					txState.leftNetW = n.width;
-					txState.leftNetH = n.height;
-				} else if (n.instVars?.which === 1) {
-					txState.rightNetA = n.angle;
-					txState.rightNetW = n.width;
-					txState.rightNetH = n.height;
+			if (!isInstAlive(cachedRefs.leftRim) || !isInstAlive(cachedRefs.rightRim)) {
+				const rims = objs.potaSprite?.getAllInstances() || [];
+				for (let i = 0; i < rims.length; i++) {
+					const r = rims[i];
+					if (r.instVars?.which === 0) cachedRefs.leftRim = r;
+					else if (r.instVars?.which === 1) cachedRefs.rightRim = r;
 				}
+			}
+			if (isInstAlive(cachedRefs.leftRim)) txState.leftRimA = cachedRefs.leftRim.angle;
+			if (isInstAlive(cachedRefs.rightRim)) txState.rightRimA = cachedRefs.rightRim.angle;
+
+			if (!isInstAlive(cachedRefs.leftNet) || !isInstAlive(cachedRefs.rightNet)) {
+				const nets = objs.potaFile?.getAllInstances() || [];
+				for (let i = 0; i < nets.length; i++) {
+					const n = nets[i];
+					if (n.instVars?.which === 0) cachedRefs.leftNet = n;
+					else if (n.instVars?.which === 1) cachedRefs.rightNet = n;
+				}
+			}
+			if (isInstAlive(cachedRefs.leftNet)) {
+				txState.leftNetA = cachedRefs.leftNet.angle;
+				txState.leftNetW = cachedRefs.leftNet.width;
+				txState.leftNetH = cachedRefs.leftNet.height;
+			}
+			if (isInstAlive(cachedRefs.rightNet)) {
+				txState.rightNetA = cachedRefs.rightNet.angle;
+				txState.rightNetW = cachedRefs.rightNet.width;
+				txState.rightNetH = cachedRefs.rightNet.height;
 			}
 
 			return txState;
@@ -778,6 +851,8 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
+			activeCallbacks = {};
+			invalidateCachedRefs();
 			for (const id of timers) clearTimeout(id);
 			for (const id of intervals) clearInterval(id);
 			timers.clear();
@@ -785,12 +860,76 @@ async function createHeadlessGame(rootDir, callbacks = {}) {
 			try {
 				rt.Release();
 			} catch (_) {}
+			port.onmessage = null;
+			sandbox.__BROnline = null;
+			sandbox.self = null;
+			sandbox.window = null;
+			sandbox.globalThis = null;
 			publicRuntime = null;
 			internalRuntime = null;
 		}
 	};
 }
 
+const idlePool = [];
+const inUseSet = new Set();
+const MAX_POOL_SIZE = Math.max(1, parseInt(process.env.MAX_HEADLESS_POOL || process.env.MAX_ACTIVE_MATCHES || "4", 10));
+
+async function acquireHeadlessGame(rootDir, callbacks = {}) {
+	while (idlePool.length > 0) {
+		const pooled = idlePool.pop();
+		if (pooled && !pooled.isDestroyed()) {
+			pooled.setCallbacks(callbacks);
+			pooled.setInputs(false, false);
+			pooled.setPaused(false);
+			inUseSet.add(pooled);
+			return pooled;
+		}
+	}
+	const created = await createHeadlessGame(rootDir, callbacks);
+	inUseSet.add(created);
+	return created;
+}
+
+function releaseHeadlessGame(game) {
+	if (!game) return;
+	inUseSet.delete(game);
+	if (game.isDestroyed()) return;
+	if (idlePool.length < MAX_POOL_SIZE) {
+		game.parkForPool();
+		idlePool.push(game);
+	} else {
+		game.destroy();
+	}
+}
+
+function getHeadlessPoolStats() {
+	for (const g of inUseSet) {
+		if (!g || g.isDestroyed()) inUseSet.delete(g);
+	}
+	return {
+		total: idlePool.length + inUseSet.size,
+		idle: idlePool.length,
+		inUse: inUseSet.size,
+		max: MAX_POOL_SIZE
+	};
+}
+
+function destroyHeadlessPool() {
+	while (idlePool.length > 0) {
+		const g = idlePool.pop();
+		try { g?.destroy(); } catch (_) {}
+	}
+	for (const g of inUseSet) {
+		try { g?.destroy(); } catch (_) {}
+	}
+	inUseSet.clear();
+}
+
 module.exports = {
-	createHeadlessGame
+	createHeadlessGame,
+	acquireHeadlessGame,
+	releaseHeadlessGame,
+	getHeadlessPoolStats,
+	destroyHeadlessPool
 };

@@ -1153,20 +1153,33 @@ function positionBubble(el, x, y, offsetY = 0) {
 	el.style.transform = `translate3d(${x.toFixed(1)}px, ${(y + offsetY).toFixed(1)}px, 0) translate(-50%, -100%)`;
 }
 
+let cachedVw = window.innerWidth;
+let cachedVh = window.innerHeight;
+function syncViewportBounds() {
+	cachedVw = window.innerWidth;
+	cachedVh = window.innerHeight;
+}
+window.addEventListener("resize", syncViewportBounds);
+window.addEventListener("orientationchange", syncViewportBounds);
+document.addEventListener("fullscreenchange", syncViewportBounds);
+document.addEventListener("webkitfullscreenchange", syncViewportBounds);
+
+const placedBuf = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
+
 function updateNameTags({ coords, leftName, rightName, mySide, emotes }) {
 	if (!coords) {
 		hideNameTags();
 		return;
 	}
 	let anyVisible = false;
-	const placed = [];
-	const vw = window.innerWidth;
-	const vh = window.innerHeight;
+	let placedCount = 0;
+	const vw = cachedVw;
+	const vh = cachedVh;
 
 	for (let i = 0; i < 4; i++) {
 		const c = coords[i];
 		const el = nameTagEls[i];
-		if (!c || !el) {
+		if (!c || c.valid === false || !el) {
 			if (el && !el.hidden) el.hidden = true;
 			continue;
 		}
@@ -1193,13 +1206,15 @@ function updateNameTags({ coords, leftName, rightName, mySide, emotes }) {
 
 		let x = Math.max(40, Math.min(vw - 40, c.x));
 		let y = Math.max(54, Math.min(vh - 10, c.y));
-		for (let j = 0; j < placed.length; j++) {
-			const prev = placed[j];
+		for (let j = 0; j < placedCount; j++) {
+			const prev = placedBuf[j];
 			if (Math.abs(x - prev.x) < 56 && Math.abs(y - prev.y) < 20) {
 				y = Math.max(54, prev.y - 20);
 			}
 		}
-		placed.push({ x, y });
+		const slot = placedBuf[placedCount++];
+		slot.x = x;
+		slot.y = y;
 
 		if (el.hidden) el.hidden = false;
 		const prevPos = lastTagPos[i];

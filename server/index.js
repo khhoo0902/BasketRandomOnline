@@ -4,10 +4,15 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { monitorEventLoopDelay } = require("perf_hooks");
 const { WebSocketServer } = require("ws");
 const { JsonStore, sanitizeNickname } = require("./db");
 const { GameRoom, MAX_SPECTATORS } = require("./room");
+const { getHeadlessPoolStats, destroyHeadlessPool } = require("./c3-headless");
 const { MSG_PING, MSG_PONG, decodePingClientRtt } = require("./protocol");
+
+const elDelay = monitorEventLoopDelay({ resolution: 20 });
+elDelay.enable();
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const PORT = parseInt(process.env.PORT || "3000", 10);
@@ -287,7 +292,7 @@ async function handleApiRequest(req, res, urlPath) {
 
 		if (urlPath === "/api/auth/register" && req.method === "POST") {
 			const body = await readJsonBody(req);
-			const out = db.registerUser({
+			const out = await db.registerUser({
 				username: body.username,
 				nickname: body.nickname,
 				password: body.password
@@ -298,7 +303,7 @@ async function handleApiRequest(req, res, urlPath) {
 
 		if (urlPath === "/api/auth/login" && req.method === "POST") {
 			const body = await readJsonBody(req);
-			const out = db.loginUser({
+			const out = await db.loginUser({
 				username: body.username,
 				password: body.password
 			});
@@ -466,11 +471,16 @@ function sendStaticFile(reqPath, res) {
 const server = http.createServer((req, res) => {
 	const urlPath = (req.url || "/").split("?")[0];
 	if (urlPath === "/health") {
+		const mem = process.memoryUsage();
 		sendJsonResponse(res, 200, {
 			ok: true,
 			rooms: rooms.size,
 			activeMatches: activeMatchCount(),
-			rssMb: Math.round((process.memoryUsage().rss / 1048576) * 10) / 10,
+			clients: clients.size,
+			rssMb: Math.round((mem.rss / 1048576) * 10) / 10,
+			heapUsedMb: Math.round((mem.heapUsed / 1048576) * 10) / 10,
+			pool: getHeadlessPoolStats(),
+			eventLoopLagMs: Math.round((elDelay.percentile(95) / 1e6) * 10) / 10,
 			uptimeSec: Math.round(process.uptime())
 		});
 		return;
@@ -558,6 +568,10 @@ wss.on("connection", (ws, req) => {
 	if (req?.socket?.setNoDelay) {
 		try { req.socket.setNoDelay(true); } catch (_) {}
 	}
+	ws.isAlive = true;
+	ws.on("pong", () => {
+		ws.isAlive = true;
+	});
 
 	const clientIp = getClientIp(req);
 	const ctx = {
@@ -868,7 +882,7 @@ wss.on("connection", (ws, req) => {
 	ws.on("error", () => onCloseOrError("Opponent connection error."));
 });
 
-setInterval(() => {
+const roomIdleInterval = setInterval(() => {
 	const now = Date.now();
 	for (const room of rooms.values()) {
 		if (now - room.lastActivityMs > ROOM_IDLE_MS) {
@@ -876,6 +890,39 @@ setInterval(() => {
 		}
 	}
 }, 60000);
+
+const wsHeartbeatInterval = setInterval(() => {
+	for (const ctx of clients) {
+		const ws = ctx.ws;
+		if (!ws) continue;
+		if (ws.isAlive === false) {
+			try { ws.terminate(); } catch (_) {}
+			continue;
+		}
+		ws.isAlive = false;
+		try { ws.ping(); } catch (_) {}
+	}
+}, 25000);
+
+let shuttingDown = false;
+function gracefulShutdown() {
+	if (shuttingDown) return;
+	shuttingDown = true;
+	clearInterval(roomIdleInterval);
+	clearInterval(wsHeartbeatInterval);
+	for (const room of [...rooms.values()]) {
+		try { room.close(); } catch (_) {}
+	}
+	try { destroyHeadlessPool(); } catch (_) {}
+	try { db.flushSync(); } catch (_) {}
+	try { elDelay.disable(); } catch (_) {}
+	try { wss.close(); } catch (_) {}
+	server.close(() => process.exit(0));
+	setTimeout(() => process.exit(0), 1500).unref();
+}
+
+process.on("SIGINT", gracefulShutdown);
+process.on("SIGTERM", gracefulShutdown);
 
 server.listen(PORT, HOST, () => {
 	console.log(`[BasketRandomServer] Listening on http://${HOST}:${PORT} (WS /ws)`);

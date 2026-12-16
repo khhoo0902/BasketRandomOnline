@@ -356,6 +356,7 @@ export class OnlinePeer {
 
 	_sendFastBuffer(arrayBuffer) {
 		if (!this.connected || this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+		if (this.ws.bufferedAmount > 8192) return;
 		try {
 			this.ws.send(arrayBuffer);
 		} catch (_) {}
@@ -503,46 +504,76 @@ export class OnlinePeer {
 	}
 }
 
-export function decodeStatePacket(dv) {
+export function createEmptyStateSnapshot() {
 	const transforms = new Array(12);
-	let off = 18;
 	for (let i = 0; i < 12; i++) {
-		transforms[i] = {
-			x: dv.getInt16(off, true) / 16,
-			y: dv.getInt16(off + 2, true) / 16,
-			a: dv.getInt16(off + 4, true) / 4000
-		};
+		transforms[i] = { x: 0, y: 0, a: 0 };
+	}
+	return {
+		roundId: 0,
+		tick: 0,
+		flags: 0,
+		p1Score: 0,
+		p2Score: 0,
+		timeScale: 1,
+		soundBits: 0,
+		serverTimeMs: 0,
+		scrollX: 0,
+		scrollY: 0,
+		layoutScale: 1,
+		transforms,
+		ball: { x: 0, y: 0, a: 0, vx: 0, vy: 0 },
+		leftRimA: 0,
+		rightRimA: 0,
+		leftNetA: 0,
+		leftNetW: 15,
+		leftNetH: 15,
+		rightNetA: 0,
+		rightNetW: 15,
+		rightNetH: 15
+	};
+}
+
+export function decodeStatePacketInto(dv, out) {
+	let off = 18;
+	const transforms = out.transforms;
+	for (let i = 0; i < 12; i++) {
+		const t = transforms[i];
+		t.x = dv.getInt16(off, true) / 16;
+		t.y = dv.getInt16(off + 2, true) / 16;
+		t.a = dv.getInt16(off + 4, true) / 4000;
 		off += 6;
 	}
-	const ball = {
-		x: dv.getInt16(off, true) / 16,
-		y: dv.getInt16(off + 2, true) / 16,
-		a: dv.getInt16(off + 4, true) / 4000,
-		vx: dv.getInt16(off + 6, true) / 8,
-		vy: dv.getInt16(off + 8, true) / 8
-	};
+	const ball = out.ball;
+	ball.x = dv.getInt16(off, true) / 16;
+	ball.y = dv.getInt16(off + 2, true) / 16;
+	ball.a = dv.getInt16(off + 4, true) / 4000;
+	ball.vx = dv.getInt16(off + 6, true) / 8;
+	ball.vy = dv.getInt16(off + 8, true) / 8;
 	off += 10;
-	return {
-		roundId: dv.getUint8(1),
-		tick: dv.getUint16(2, true),
-		flags: dv.getUint8(4),
-		p1Score: dv.getUint8(5),
-		p2Score: dv.getUint8(6),
-		timeScale: dv.getUint8(7) / 100,
-		soundBits: dv.getUint16(8, true),
-		serverTimeMs: dv.getUint16(10, true),
-		scrollX: dv.getInt16(12, true) / 16,
-		scrollY: dv.getInt16(14, true) / 16,
-		layoutScale: dv.getUint16(16, true) / 1000,
-		transforms,
-		ball,
-		leftRimA: dv.getInt16(off, true) / 4000,
-		rightRimA: dv.getInt16(off + 2, true) / 4000,
-		leftNetA: dv.getInt16(off + 4, true) / 4000,
-		leftNetW: dv.getUint16(off + 6, true) / 16,
-		leftNetH: dv.getUint16(off + 8, true) / 16,
-		rightNetA: dv.getInt16(off + 10, true) / 4000,
-		rightNetW: dv.getUint16(off + 12, true) / 16,
-		rightNetH: dv.getUint16(off + 14, true) / 16
-	};
+
+	out.roundId = dv.getUint8(1);
+	out.tick = dv.getUint16(2, true);
+	out.flags = dv.getUint8(4);
+	out.p1Score = dv.getUint8(5);
+	out.p2Score = dv.getUint8(6);
+	out.timeScale = dv.getUint8(7) / 100;
+	out.soundBits = dv.getUint16(8, true);
+	out.serverTimeMs = dv.getUint16(10, true);
+	out.scrollX = dv.getInt16(12, true) / 16;
+	out.scrollY = dv.getInt16(14, true) / 16;
+	out.layoutScale = dv.getUint16(16, true) / 1000;
+	out.leftRimA = dv.getInt16(off, true) / 4000;
+	out.rightRimA = dv.getInt16(off + 2, true) / 4000;
+	out.leftNetA = dv.getInt16(off + 4, true) / 4000;
+	out.leftNetW = dv.getUint16(off + 6, true) / 16;
+	out.leftNetH = dv.getUint16(off + 8, true) / 16;
+	out.rightNetA = dv.getInt16(off + 10, true) / 4000;
+	out.rightNetW = dv.getUint16(off + 12, true) / 16;
+	out.rightNetH = dv.getUint16(off + 14, true) / 16;
+	return out;
+}
+
+export function decodeStatePacket(dv) {
+	return decodeStatePacketInto(dv, createEmptyStateSnapshot());
 }

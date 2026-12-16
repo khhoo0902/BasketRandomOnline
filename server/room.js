@@ -1,7 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
-const { createHeadlessGame } = require("./c3-headless");
+const { acquireHeadlessGame, releaseHeadlessGame } = require("./c3-headless");
 const {
 	MSG_INPUT,
 	MSG_PING,
@@ -122,12 +122,14 @@ class GameRoom {
 		this.pendingNextRound = false;
 
 		this.loopTimer = null;
+		this.loopRunning = false;
 		this.latencyTimer = null;
 		this.nextFrameMs = 0;
 		this.lastActivityMs = Date.now();
 		this.startingMatch = false;
 
-		this.stateBuf = Buffer.allocUnsafe(STATE_PACKET_BYTES);
+		this.stateBufs = Array.from({ length: 4 }, () => Buffer.allocUnsafe(STATE_PACKET_BYTES));
+		this.stateBufIdx = 0;
 		this.pongBuf = Buffer.allocUnsafe(6);
 	}
 
@@ -577,11 +579,12 @@ class GameRoom {
 		}
 	}
 
-	_broadcastBinary(buf) {
+	_broadcastStateBinary(buf, important = false) {
 		for (const ws of this.members.keys()) {
-			if (ws && ws.readyState === 1) {
-				try { ws.send(buf, { binary: true }); } catch (_) {}
-			}
+			if (!ws || ws.readyState !== 1) continue;
+			if (ws.bufferedAmount > 24576) continue;
+			if (!important && ws.bufferedAmount > 4096) continue;
+			try { ws.send(buf, { binary: true }); } catch (_) {}
 		}
 	}
 
@@ -874,7 +877,7 @@ class GameRoom {
 		try {
 			this._stopLoop();
 			if (!this.headlessGame) {
-				this.headlessGame = await createHeadlessGame(this.rootDir, {
+				this.headlessGame = await acquireHeadlessGame(this.rootDir, {
 					onRequestNextRound: () => {
 						this.pendingNextRound = true;
 					}
@@ -974,106 +977,122 @@ class GameRoom {
 		const winScore = this.settings.winScore;
 
 		const tickStep = async () => {
-			if (this.closed || this.phase !== "playing" || !this.headlessGame) return;
+			this.loopTimer = null;
+			if (this.closed || this.phase !== "playing" || !this.headlessGame || this.loopRunning) return;
+			this.loopRunning = true;
 
-			const now = performance.now();
-			const { p0, p1, leftM, rightM } = this._getSidesMap();
-			if (!p0?.away && !p1?.away) {
-				this._syncInputs();
-				this.simTickCount++;
-				const simTimeMs = 1000 + this.simTickCount * FRAME_MS;
-				await this.headlessGame.stepTick(simTimeMs);
+			try {
+				const now = performance.now();
+				const { p0, p1, leftM, rightM } = this._getSidesMap();
+				if (!p0?.away && !p1?.away) {
+					this._syncInputs();
+					this.simTickCount++;
+					await this.headlessGame.stepTick();
 
-				if (!this.closed && this.phase === "playing" && this.headlessGame) {
-					const scores = this.headlessGame.getScores();
-					if (!this.goalBroadcastSentForRound && scores.goal >= 1 && (scores.p1Score !== this.prevP1Score || scores.p2Score !== this.prevP2Score)) {
-						this.goalBroadcastSentForRound = true;
-						this.goalTimerStartMs = now;
-						const scorer = scores.p1Score > this.prevP1Score ? 1 : 0;
-						this.prevP1Score = scores.p1Score;
-						this.prevP2Score = scores.p2Score;
-						this._broadcastJson({
-							type: "goal-scored",
-							scorer,
-							p1Score: this.prevP1Score,
-							p2Score: this.prevP2Score
-						});
-					}
-
-					const reachedWin = scores.p1Score >= winScore || scores.p2Score >= winScore;
-					if (!this.matchOverSent && scores.goal >= 1 && reachedWin) {
-						if (!this.goalTimerStartMs) this.goalTimerStartMs = now;
-						if (now - this.goalTimerStartMs >= 900) {
-							this.matchOverSent = true;
-							const winner = scores.p1Score >= winScore ? 1 : 2; // 1 = right (p1), 2 = left (p2)
-							const winnerSide = winner === 1 ? "right" : "left";
-							const winnerMember = winnerSide === "left" ? leftM : rightM;
-							const winnerName = winnerMember?.meta?.name || (winnerSide === "left" ? "Left" : "Right");
-
-							this.phase = "gameover";
-							for (const m of this.members.values()) {
-								m.jump = false;
-								m.rematchReady = false;
-							}
-							this._stopLoop();
-
-							this.onMatchComplete?.({
-								leftUserId: leftM?.meta?.userId || null,
-								leftName: leftM?.meta?.name || "Left",
-								rightUserId: rightM?.meta?.userId || null,
-								rightName: rightM?.meta?.name || "Right",
-								leftScore: scores.p2Score | 0,
-								rightScore: scores.p1Score | 0,
-								winnerSide,
-								winScore,
-								forfeit: false
-							});
-
+					if (!this.closed && this.phase === "playing" && this.headlessGame) {
+						const scores = this.headlessGame.getScores();
+						if (!this.goalBroadcastSentForRound && scores.goal >= 1 && (scores.p1Score !== this.prevP1Score || scores.p2Score !== this.prevP2Score)) {
+							this.goalBroadcastSentForRound = true;
+							this.goalTimerStartMs = now;
+							const scorer = scores.p1Score > this.prevP1Score ? 1 : 0;
+							this.prevP1Score = scores.p1Score;
+							this.prevP2Score = scores.p2Score;
 							this._broadcastJson({
-								type: "match-over",
-								winner,
-								winnerSide,
-								winnerName,
-								hostSide: this.p0Side,
-								leftName: leftM?.meta?.name || "Left",
-								rightName: rightM?.meta?.name || "Right",
-								p1Score: scores.p1Score,
-								p2Score: scores.p2Score,
-								winScore
+								type: "goal-scored",
+								scorer,
+								p1Score: this.prevP1Score,
+								p2Score: this.prevP2Score
 							});
-							this.onStateChange?.();
-							return;
 						}
-					} else if (scores.goal === 0) {
-						this.goalTimerStartMs = 0;
-					}
 
-					const needNextRoundFallback =
-						!reachedWin &&
-						scores.goal >= 1 &&
-						this.goalTimerStartMs > 0 &&
-						now - this.goalTimerStartMs >= 2000;
+						const reachedWin = scores.p1Score >= winScore || scores.p2Score >= winScore;
+						if (!this.matchOverSent && scores.goal >= 1 && reachedWin) {
+							if (!this.goalTimerStartMs) this.goalTimerStartMs = now;
+							if (now - this.goalTimerStartMs >= 900) {
+								this.matchOverSent = true;
+								const winner = scores.p1Score >= winScore ? 1 : 2; // 1 = right (p1), 2 = left (p2)
+								const winnerSide = winner === 1 ? "right" : "left";
+								const winnerMember = winnerSide === "left" ? leftM : rightM;
+								const winnerName = winnerMember?.meta?.name || (winnerSide === "left" ? "Left" : "Right");
 
-					if ((this.pendingNextRound || needNextRoundFallback) && !reachedWin) {
-						this._beginRound(false);
-					} else if (this.headlessGame.getRoundTicksElapsed() >= 2) {
-						this.stateTick = (this.stateTick + 1) & 0xffff;
-						const st = this.headlessGame.readState(this.roundId, this.stateTick, now);
-						packStateBuffer(this.stateBuf, st);
-						this._broadcastBinary(this.stateBuf);
+								this.phase = "gameover";
+								for (const m of this.members.values()) {
+									m.jump = false;
+									m.rematchReady = false;
+								}
+								this._stopLoop();
+
+								this.onMatchComplete?.({
+									leftUserId: leftM?.meta?.userId || null,
+									leftName: leftM?.meta?.name || "Left",
+									rightUserId: rightM?.meta?.userId || null,
+									rightName: rightM?.meta?.name || "Right",
+									leftScore: scores.p2Score | 0,
+									rightScore: scores.p1Score | 0,
+									winnerSide,
+									winScore,
+									forfeit: false
+								});
+
+								this._broadcastJson({
+									type: "match-over",
+									winner,
+									winnerSide,
+									winnerName,
+									hostSide: this.p0Side,
+									leftName: leftM?.meta?.name || "Left",
+									rightName: rightM?.meta?.name || "Right",
+									p1Score: scores.p1Score,
+									p2Score: scores.p2Score,
+									winScore
+								});
+								this.onStateChange?.();
+								return;
+							}
+						} else if (scores.goal === 0) {
+							this.goalTimerStartMs = 0;
+						}
+
+						const needNextRoundFallback =
+							!reachedWin &&
+							scores.goal >= 1 &&
+							this.goalTimerStartMs > 0 &&
+							now - this.goalTimerStartMs >= 2000;
+
+						if ((this.pendingNextRound || needNextRoundFallback) && !reachedWin) {
+							this._beginRound(false);
+						} else {
+							const elapsedTicks = this.headlessGame.getRoundTicksElapsed();
+							if (elapsedTicks >= 2) {
+								this.stateTick = (this.stateTick + 1) & 0xffff;
+								const st = this.headlessGame.readState(this.roundId, this.stateTick, now);
+								const buf = this.stateBufs[this.stateBufIdx];
+								this.stateBufIdx = (this.stateBufIdx + 1) & 3;
+								packStateBuffer(buf, st);
+								const hasImportantEvent =
+									Boolean(st.soundBits) ||
+									Boolean(st.flags & 4) ||
+									elapsedTicks <= 3 ||
+									st.p1Score !== this.prevP1Score ||
+									st.p2Score !== this.prevP2Score;
+								this._broadcastStateBinary(buf, hasImportantEvent);
+							}
+						}
 					}
 				}
-			}
 
-			if (!this.closed && this.phase === "playing") {
-				const after = performance.now();
-				if (after - this.nextFrameMs > FRAME_MS * 4) {
-					this.nextFrameMs = after + FRAME_MS;
-				} else {
-					this.nextFrameMs += FRAME_MS;
+				if (!this.closed && this.phase === "playing" && !this.loopTimer) {
+					const after = performance.now();
+					if (after - this.nextFrameMs > FRAME_MS * 4) {
+						this.nextFrameMs = after + FRAME_MS;
+					} else {
+						this.nextFrameMs += FRAME_MS;
+					}
+					const delay = Math.max(0, this.nextFrameMs - after);
+					this.loopTimer = setTimeout(tickStep, delay);
 				}
-				const delay = Math.max(0, this.nextFrameMs - after);
-				this.loopTimer = setTimeout(tickStep, delay);
+			} finally {
+				this.loopRunning = false;
 			}
 		};
 		this.loopTimer = setTimeout(tickStep, FRAME_MS);
@@ -1088,7 +1107,7 @@ class GameRoom {
 
 	_destroyHeadless() {
 		if (this.headlessGame) {
-			try { this.headlessGame.destroy(); } catch (_) {}
+			try { releaseHeadlessGame(this.headlessGame); } catch (_) {}
 			this.headlessGame = null;
 		}
 	}

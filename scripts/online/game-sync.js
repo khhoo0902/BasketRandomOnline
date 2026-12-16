@@ -3,9 +3,29 @@ import {
 	apiRequest,
 	MSG_STATE,
 	STATE_PACKET_BYTES,
-	decodeStatePacket,
+	createEmptyStateSnapshot,
+	decodeStatePacketInto,
 	normalizeRad
 } from "./net.js";
+
+const PART_NAMES = [
+	"body",
+	"body2",
+	"body3",
+	"body4",
+	"head",
+	"head2",
+	"head3",
+	"head4",
+	"arm",
+	"arm2",
+	"arm3",
+	"arm4"
+];
+
+function isInstAlive(inst) {
+	return Boolean(inst && !inst.wasDestroyed);
+}
 
 const LOGIC_HZ = 60;
 const FRAME_MS = 1000 / LOGIC_HZ;
@@ -123,6 +143,7 @@ class ClientSoundPlayer {
 		this.masterGain = null;
 		this.volume = clamp(initialVol, 0, 1);
 		this.buffers = new Map();
+		this.lastPlayedMs = new Map();
 		this.loading = false;
 	}
 
@@ -167,8 +188,15 @@ class ClientSoundPlayer {
 		const effective = bits & ~skipMask;
 		if (!effective || this.volume <= 0.001 || !this.ctx || this.ctx.state !== "running") return;
 		const dest = this.masterGain || this.ctx.destination;
+		const now = performance.now();
 		for (const [name, mask] of SOUND_BITS) {
 			if (effective & mask) {
+				const cooldown = mask & (4 | 8 | 16) ? 45 : mask & (1 | 2) ? 30 : 0;
+				if (cooldown > 0) {
+					const last = this.lastPlayedMs.get(name) || 0;
+					if (now - last < cooldown) continue;
+					this.lastPlayedMs.set(name, now);
+				}
 				const buf = this.buffers.get(name);
 				if (buf) {
 					const src = this.ctx.createBufferSource();
@@ -279,13 +307,39 @@ class BasketRandomOnline {
 		this.keepaliveTimer = null;
 
 		// Server snapshot ring buffer & adaptive jitter interpolation
+		this.snapshotPool = Array.from({ length: 16 }, () => createEmptyStateSnapshot());
+		this.snapshotPoolIdx = 0;
 		this.snapshots = [];
 		this.renderTick = 0;
 		this.hasRenderTick = false;
 		this.lastSoundTick = -1;
+		this.lastBallFxMs = 0;
 		this.lastRenderTimeMs = 0;
 		this.lastArrivalMs = 0;
 		this.jitterMs = 2;
+
+		// Pre-allocated C3 instance cache & name tag buffers (zero alloc per render frame)
+		this._cachedRefs = {
+			parts: new Array(12).fill(null),
+			ball: null,
+			ballCol: null,
+			ballLine: null,
+			ballShadow: null,
+			ground: null,
+			leftRim: null,
+			rightRim: null,
+			leftNet: null,
+			rightNet: null,
+			lowestNet: null
+		};
+		this._nameTagCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
+		this._nameTagPayload = {
+			coords: this._nameTagCoords,
+			leftName: "",
+			rightName: "",
+			mySide: "",
+			emotes: this.activeEmotes
+		};
 
 		this._wirePeer();
 		this._bindInputListeners();
@@ -780,11 +834,66 @@ class BasketRandomOnline {
 		}
 	}
 
+	_invalidateCachedRefs() {
+		const refs = this._cachedRefs;
+		refs.parts.fill(null);
+		refs.ball = null;
+		refs.ballCol = null;
+		refs.ballLine = null;
+		refs.ballShadow = null;
+		refs.ground = null;
+		refs.leftRim = null;
+		refs.rightRim = null;
+		refs.leftNet = null;
+		refs.rightNet = null;
+		refs.lowestNet = null;
+	}
+
+	_ensureCachedRefs(runtime) {
+		const refs = this._cachedRefs;
+		const objs = runtime.objects;
+		for (let i = 0; i < 12; i++) {
+			if (!isInstAlive(refs.parts[i])) {
+				refs.parts[i] = objs[PART_NAMES[i]]?.getFirstInstance() || null;
+			}
+		}
+		if (!isInstAlive(refs.ball)) refs.ball = objs.balls?.getFirstInstance() || null;
+		if (!isInstAlive(refs.ballCol)) refs.ballCol = objs.ballCol?.getFirstInstance() || null;
+		if (!isInstAlive(refs.ballLine)) refs.ballLine = objs.ballLine?.getFirstInstance() || null;
+		if (!isInstAlive(refs.ballShadow)) refs.ballShadow = objs.ballShadow?.getFirstInstance() || null;
+		if (!isInstAlive(refs.ground)) refs.ground = objs.groundCollision?.getFirstInstance() || null;
+
+		if (!isInstAlive(refs.leftRim) || !isInstAlive(refs.rightRim)) {
+			const rims = objs.potaSprite?.getAllInstances() || [];
+			for (let i = 0; i < rims.length; i++) {
+				const r = rims[i];
+				if (r.instVars?.which === 0) refs.leftRim = r;
+				else if (r.instVars?.which === 1) refs.rightRim = r;
+			}
+		}
+
+		if (!isInstAlive(refs.leftNet) || !isInstAlive(refs.rightNet) || !isInstAlive(refs.lowestNet)) {
+			const nets = objs.potaFile?.getAllInstances() || [];
+			let lowestNet = null;
+			for (let i = 0; i < nets.length; i++) {
+				const n = nets[i];
+				if (!lowestNet || n.zIndex < lowestNet.zIndex) lowestNet = n;
+				if (n.instVars?.which === 0) refs.leftNet = n;
+				else if (n.instVars?.which === 1) refs.rightNet = n;
+			}
+			refs.lowestNet = lowestNet;
+		}
+		return refs;
+	}
+
 	_clearMatchBuffers() {
 		this._clearAllInputs();
+		this._invalidateCachedRefs();
 		this.snapshots.length = 0;
+		this.snapshotPoolIdx = 0;
 		this.hasRenderTick = false;
 		this.lastSoundTick = -1;
+		this.lastBallFxMs = 0;
 		this.lastRenderTimeMs = 0;
 		this.lastArrivalMs = 0;
 		this.jitterMs = 2;
@@ -1138,9 +1247,12 @@ class BasketRandomOnline {
 		gv.CPU = 0;
 		gv.pause = 0;
 
+		this._invalidateCachedRefs();
 		this.snapshots.length = 0;
+		this.snapshotPoolIdx = 0;
 		this.hasRenderTick = false;
 		this.lastSoundTick = -1;
+		this.lastBallFxMs = 0;
 		this.lastRenderTimeMs = 0;
 		this.lastArrivalMs = 0;
 		this.clientGroupsLockedForRound = -1;
@@ -1217,6 +1329,7 @@ class BasketRandomOnline {
 
 	onBeforeLayoutStart(runtime) {
 		this.runtime = runtime;
+		this._invalidateCachedRefs();
 		const gv = runtime.globalVars;
 		gv.ScnRefreshRate = 60;
 		gv.menu = 1;
@@ -1233,6 +1346,7 @@ class BasketRandomOnline {
 
 	onAfterLayoutStart(runtime) {
 		this.runtime = runtime;
+		this._invalidateCachedRefs();
 		this.waitingForLayoutStart = false;
 		this.roundTicksElapsed = 0;
 		this._cleanupOriginalUI(runtime);
@@ -1262,8 +1376,6 @@ class BasketRandomOnline {
 			}
 		}
 
-		this._cleanupOriginalUI(runtime);
-
 		if (this.phase !== "playing") {
 			if (runtime.timeScale !== 0) runtime.timeScale = 0;
 			return;
@@ -1278,6 +1390,9 @@ class BasketRandomOnline {
 			return;
 		}
 
+		if (this.roundTicksElapsed < 3) {
+			this._cleanupOriginalUI(runtime);
+		}
 		this.roundTicksElapsed++;
 		this._tickClientRender(runtime, now);
 	}
@@ -1289,25 +1404,26 @@ class BasketRandomOnline {
 			this.ui?.hideNameTags?.();
 			return;
 		}
-		const objs = this.runtime.objects;
-		const targets = [
-			objs.head?.getFirstInstance() || objs.body?.getFirstInstance(),
-			objs.head2?.getFirstInstance() || objs.body2?.getFirstInstance(),
-			objs.head3?.getFirstInstance() || objs.body3?.getFirstInstance(),
-			objs.head4?.getFirstInstance() || objs.body4?.getFirstInstance()
-		];
+		const refs = this._ensureCachedRefs(this.runtime);
 		const fallbackLayer = this.runtime.layout?.getLayer(0) || null;
-		const coords = new Array(4);
+		const coords = this._nameTagCoords;
 		for (let i = 0; i < 4; i++) {
-			const inst = targets[i];
+			const inst = isInstAlive(refs.parts[4 + i]) ? refs.parts[4 + i] : (isInstAlive(refs.parts[i]) ? refs.parts[i] : null);
 			const layer = inst?.layer || fallbackLayer;
+			const c = coords[i];
 			if (!inst || !layer || typeof layer.layerToCssPx !== "function") {
-				coords[i] = null;
+				c.valid = false;
 				continue;
 			}
 			const bb = inst.getBoundingBox();
 			const [x, y] = layer.layerToCssPx((bb.left + bb.right) * 0.5, bb.top - 4);
-			coords[i] = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+			if (Number.isFinite(x) && Number.isFinite(y)) {
+				c.x = x;
+				c.y = y;
+				c.valid = true;
+			} else {
+				c.valid = false;
+			}
 		}
 
 		const now = performance.now();
@@ -1318,18 +1434,17 @@ class BasketRandomOnline {
 			this.activeEmotes.right = null;
 		}
 
-		this.ui?.updateNameTags?.({
-			coords,
-			leftName: this.leftName,
-			rightName: this.rightName,
-			mySide: this.mySide,
-			emotes: this.activeEmotes
-		});
+		const payload = this._nameTagPayload;
+		payload.leftName = this.leftName;
+		payload.rightName = this.rightName;
+		payload.mySide = this.mySide;
+		this.ui?.updateNameTags?.(payload);
 	}
 
 	_onServerReceiveState(dv) {
 		if (dv.byteLength < STATE_PACKET_BYTES) return;
-		const snap = decodeStatePacket(dv);
+		const snap = this.snapshotPool[this.snapshotPoolIdx];
+		decodeStatePacketInto(dv, snap);
 		if (snap.roundId !== this.roundId) return;
 
 		const now = performance.now();
@@ -1347,7 +1462,8 @@ class BasketRandomOnline {
 			const skipMask = this.goalPlayedForRound === this.roundId ? 128 : 0;
 			this.soundPlayer.playBits(snap.soundBits, skipMask);
 
-			if ((snap.soundBits & (8 | 16 | 256)) && this.runtime) {
+			if ((snap.soundBits & (8 | 16 | 256)) && this.runtime && now - this.lastBallFxMs >= 90) {
+				this.lastBallFxMs = now;
 				try {
 					this.runtime.callFunction("createBallFX2");
 				} catch (_) {}
@@ -1357,6 +1473,7 @@ class BasketRandomOnline {
 		const buf = this.snapshots;
 		if (!buf.length) {
 			buf.push(snap);
+			this.snapshotPoolIdx = (this.snapshotPoolIdx + 1) & 15;
 			this.renderTick = snap.tick - 0.6;
 			this.hasRenderTick = true;
 			this.lastRenderTimeMs = now;
@@ -1367,8 +1484,9 @@ class BasketRandomOnline {
 		const delta = (snap.tick - newest.tick + 65536) & 0xffff;
 		if (delta === 0) return;
 		if (delta < 32768) {
+			if (buf.length >= 15) buf.shift();
 			buf.push(snap);
-			if (buf.length > 16) buf.shift();
+			this.snapshotPoolIdx = (this.snapshotPoolIdx + 1) & 15;
 		}
 	}
 
@@ -1393,7 +1511,7 @@ class BasketRandomOnline {
 		this.renderTick += dtSec * 60;
 		const targetTick = newestTick - targetDelayTicks;
 		const err = targetTick - this.renderTick;
-		if (Math.abs(err) > 12) {
+		if (Math.abs(err) > 8) {
 			this.renderTick = targetTick;
 		} else {
 			this.renderTick += err * 0.18;
@@ -1426,30 +1544,12 @@ class BasketRandomOnline {
 	}
 
 	_applyServerSnapshot(runtime, s0, s1, alpha, extrapTicks) {
-		const objs = runtime.objects;
-		const a1 = objs.arm?.getFirstInstance();
-		const a2 = objs.arm2?.getFirstInstance();
-		const a3 = objs.arm3?.getFirstInstance();
-		const a4 = objs.arm4?.getFirstInstance();
-
-		const parts = [
-			objs.body?.getFirstInstance(),
-			objs.body2?.getFirstInstance(),
-			objs.body3?.getFirstInstance(),
-			objs.body4?.getFirstInstance(),
-			objs.head?.getFirstInstance(),
-			objs.head2?.getFirstInstance(),
-			objs.head3?.getFirstInstance(),
-			objs.head4?.getFirstInstance(),
-			a1,
-			a2,
-			a3,
-			a4
-		];
+		const refs = this._ensureCachedRefs(runtime);
+		const parts = refs.parts;
 
 		for (let i = 0; i < 12; i++) {
 			const inst = parts[i];
-			if (!inst) continue;
+			if (!isInstAlive(inst)) continue;
 			const p0 = s0.transforms[i];
 			const p1 = s1.transforms[i];
 			inst.x = lerp(p0.x, p1.x, alpha);
@@ -1469,34 +1569,26 @@ class BasketRandomOnline {
 			runtime.layout.scale = lerp(s0.layoutScale, s1.layoutScale, alpha);
 		}
 
-		const rims = objs.potaSprite?.getAllInstances() || [];
-		for (let i = 0; i < rims.length; i++) {
-			const r = rims[i];
-			if (r.instVars?.which === 0) {
-				r.angle = angleLerp(s0.leftRimA, s1.leftRimA, alpha);
-			} else if (r.instVars?.which === 1) {
-				r.angle = angleLerp(s0.rightRimA, s1.rightRimA, alpha);
-			}
+		if (isInstAlive(refs.leftRim)) {
+			refs.leftRim.angle = angleLerp(s0.leftRimA, s1.leftRimA, alpha);
+		}
+		if (isInstAlive(refs.rightRim)) {
+			refs.rightRim.angle = angleLerp(s0.rightRimA, s1.rightRimA, alpha);
 		}
 
-		const nets = objs.potaFile?.getAllInstances() || [];
-		let lowestNet = null;
-		for (let i = 0; i < nets.length; i++) {
-			const n = nets[i];
-			if (!lowestNet || n.zIndex < lowestNet.zIndex) lowestNet = n;
-			if (n.instVars?.which === 0) {
-				n.angle = angleLerp(s0.leftNetA, s1.leftNetA, alpha);
-				n.width = lerp(s0.leftNetW, s1.leftNetW, alpha);
-				n.height = lerp(s0.leftNetH, s1.leftNetH, alpha);
-			} else if (n.instVars?.which === 1) {
-				n.angle = angleLerp(s0.rightNetA, s1.rightNetA, alpha);
-				n.width = lerp(s0.rightNetW, s1.rightNetW, alpha);
-				n.height = lerp(s0.rightNetH, s1.rightNetH, alpha);
-			}
+		if (isInstAlive(refs.leftNet)) {
+			refs.leftNet.angle = angleLerp(s0.leftNetA, s1.leftNetA, alpha);
+			refs.leftNet.width = lerp(s0.leftNetW, s1.leftNetW, alpha);
+			refs.leftNet.height = lerp(s0.leftNetH, s1.leftNetH, alpha);
+		}
+		if (isInstAlive(refs.rightNet)) {
+			refs.rightNet.angle = angleLerp(s0.rightNetA, s1.rightNetA, alpha);
+			refs.rightNet.width = lerp(s0.rightNetW, s1.rightNetW, alpha);
+			refs.rightNet.height = lerp(s0.rightNetH, s1.rightNetH, alpha);
 		}
 
-		const ball = objs.balls?.getFirstInstance();
-		if (ball && (s1.flags & 128)) {
+		const ball = refs.ball;
+		if (isInstAlive(ball) && (s1.flags & 128)) {
 			let bx = lerp(s0.ball.x, s1.ball.x, alpha);
 			let by = lerp(s0.ball.y, s1.ball.y, alpha);
 			if (extrapTicks > 0) {
@@ -1512,14 +1604,13 @@ class BasketRandomOnline {
 				ball.instVars.hold = (s1.flags & 8) ? 1 : 0;
 			}
 
-			const ballCol = objs.ballCol?.getFirstInstance();
-			if (ballCol) {
-				ballCol.x = bx;
-				ballCol.y = by;
+			if (isInstAlive(refs.ballCol)) {
+				refs.ballCol.x = bx;
+				refs.ballCol.y = by;
 			}
 
-			const ballLine = objs.ballLine?.getFirstInstance();
-			if (ballLine) {
+			const ballLine = refs.ballLine;
+			if (isInstAlive(ballLine)) {
 				ballLine.x = bx;
 				ballLine.y = by;
 				ballLine.angle = ba;
@@ -1528,20 +1619,20 @@ class BasketRandomOnline {
 				if (zMode !== this.appliedBallZMode) {
 					this.appliedBallZMode = zMode;
 					let zTarget = null;
-					if (zMode === 0) zTarget = lowestNet;
-					else if (zMode === 1) zTarget = a1;
-					else if (zMode === 2) zTarget = a2;
-					else if (zMode === 3) zTarget = a3;
-					else if (zMode === 4) zTarget = a4;
-					if (zTarget) {
+					if (zMode === 0) zTarget = refs.lowestNet;
+					else if (zMode === 1) zTarget = parts[8];
+					else if (zMode === 2) zTarget = parts[9];
+					else if (zMode === 3) zTarget = parts[10];
+					else if (zMode === 4) zTarget = parts[11];
+					if (isInstAlive(zTarget)) {
 						ballLine.moveAdjacentToInstance(zTarget, false);
 					}
 				}
 			}
 
-			const ballShadow = objs.ballShadow?.getFirstInstance();
-			const ground = objs.groundCollision?.getFirstInstance();
-			if (ballShadow && ground) {
+			const ballShadow = refs.ballShadow;
+			const ground = refs.ground;
+			if (isInstAlive(ballShadow) && isInstAlive(ground)) {
 				ballShadow.x = bx;
 				const scale = Math.max(0.2, Math.min(1, 1 - (ground.y - by) / 150));
 				ballShadow.width = 16 * scale;

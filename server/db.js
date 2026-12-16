@@ -3,6 +3,9 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const util = require("util");
+
+const scryptAsync = util.promisify(crypto.scrypt);
 
 const DEFAULT_DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "db.json");
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -83,13 +86,14 @@ function validatePassword(password) {
 	return "";
 }
 
-function hashPassword(password, salt) {
-	return crypto.scryptSync(String(password), String(salt), 64).toString("hex");
+async function hashPasswordAsync(password, salt) {
+	const buf = await scryptAsync(String(password), String(salt), 64);
+	return buf.toString("hex");
 }
 
-function verifyPassword(password, salt, expectedHex) {
+async function verifyPasswordAsync(password, salt, expectedHex) {
 	try {
-		const computed = crypto.scryptSync(String(password), String(salt), 64);
+		const computed = await scryptAsync(String(password), String(salt), 64);
 		const expected = Buffer.from(String(expectedHex), "hex");
 		if (computed.length !== expected.length) return false;
 		return crypto.timingSafeEqual(computed, expected);
@@ -106,6 +110,9 @@ class JsonStore {
 			sessions: {},
 			matches: []
 		};
+		this._dirty = false;
+		this._saving = false;
+		this._saveTimer = null;
 		this._load();
 	}
 
@@ -113,7 +120,7 @@ class JsonStore {
 		const dir = path.dirname(this.dbPath);
 		fs.mkdirSync(dir, { recursive: true });
 		if (!fs.existsSync(this.dbPath)) {
-			this._save();
+			this._saveSync();
 			return;
 		}
 		try {
@@ -128,16 +135,61 @@ class JsonStore {
 		} catch (err) {
 			console.error("[DB] Failed to parse database, initializing empty store:", err.message);
 			this.data = { users: {}, sessions: {}, matches: [] };
-			this._save();
+			this._saveSync();
 		}
 	}
 
-	_save() {
+	_saveSync() {
 		const dir = path.dirname(this.dbPath);
 		fs.mkdirSync(dir, { recursive: true });
 		const tmpPath = `${this.dbPath}.tmp`;
-		fs.writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), "utf8");
+		fs.writeFileSync(tmpPath, JSON.stringify(this.data), "utf8");
 		fs.renameSync(tmpPath, this.dbPath);
+	}
+
+	_scheduleSave() {
+		this._dirty = true;
+		if (this._saving || this._saveTimer) return;
+		this._saveTimer = setTimeout(() => {
+			this._saveTimer = null;
+			this._flushAsync();
+		}, 50);
+		if (typeof this._saveTimer.unref === "function") {
+			this._saveTimer.unref();
+		}
+	}
+
+	async _flushAsync() {
+		if (this._saving || !this._dirty) return;
+		this._saving = true;
+		try {
+			while (this._dirty) {
+				this._dirty = false;
+				const dir = path.dirname(this.dbPath);
+				await fs.promises.mkdir(dir, { recursive: true });
+				const tmpPath = `${this.dbPath}.tmp`;
+				const payload = JSON.stringify(this.data);
+				await fs.promises.writeFile(tmpPath, payload, "utf8");
+				await fs.promises.rename(tmpPath, this.dbPath);
+			}
+		} catch (err) {
+			console.error("[DB] Async save failed:", err.message);
+		} finally {
+			this._saving = false;
+			if (this._dirty && !this._saveTimer) {
+				this._scheduleSave();
+			}
+		}
+	}
+
+	flushSync() {
+		if (this._saveTimer) {
+			clearTimeout(this._saveTimer);
+			this._saveTimer = null;
+		}
+		if (!this._dirty && fs.existsSync(this.dbPath)) return;
+		this._dirty = false;
+		this._saveSync();
 	}
 
 	_pruneExpiredSessions(saveIfChanged = true) {
@@ -149,7 +201,7 @@ class JsonStore {
 				changed = true;
 			}
 		}
-		if (changed && saveIfChanged) this._save();
+		if (changed && saveIfChanged) this._scheduleSave();
 	}
 
 	_findUserByUsernameLower(usernameLower) {
@@ -187,11 +239,11 @@ class JsonStore {
 			createdAt: now,
 			lastUsedAt: now
 		};
-		this._save();
+		this._scheduleSave();
 		return token;
 	}
 
-	registerUser({ username, nickname, password }) {
+	async registerUser({ username, nickname, password }) {
 		const cleanUsername = sanitizeUsername(username);
 		const uErr = validateUsername(cleanUsername);
 		if (uErr) return { ok: false, status: 400, error: uErr };
@@ -210,7 +262,10 @@ class JsonStore {
 
 		const id = crypto.randomUUID();
 		const salt = crypto.randomBytes(16).toString("hex");
-		const passwordHash = hashPassword(password, salt);
+		const passwordHash = await hashPasswordAsync(password, salt);
+		if (this._findUserByUsernameLower(lower)) {
+			return { ok: false, status: 409, error: "Username is already taken." };
+		}
 		const user = {
 			id,
 			username: cleanUsername,
@@ -234,13 +289,13 @@ class JsonStore {
 		};
 	}
 
-	loginUser({ username, password }) {
+	async loginUser({ username, password }) {
 		const cleanUsername = sanitizeUsername(username);
 		if (!cleanUsername || !password) {
 			return { ok: false, status: 400, error: "Enter username and password." };
 		}
 		const user = this._findUserByUsernameLower(cleanUsername.toLowerCase());
-		if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+		if (!user || !(await verifyPasswordAsync(password, user.passwordSalt, user.passwordHash))) {
 			return { ok: false, status: 401, error: "Invalid username or password." };
 		}
 		const token = this._createSession(user.id);
@@ -254,7 +309,7 @@ class JsonStore {
 	logoutToken(token) {
 		if (!token || !this.data.sessions[token]) return false;
 		delete this.data.sessions[token];
-		this._save();
+		this._scheduleSave();
 		return true;
 	}
 
@@ -265,18 +320,18 @@ class JsonStore {
 		const now = Date.now();
 		if (now - (sess.lastUsedAt || sess.createdAt || 0) > SESSION_TTL_MS) {
 			delete this.data.sessions[String(token)];
-			this._save();
+			this._scheduleSave();
 			return null;
 		}
 		const user = this.data.users[sess.userId];
 		if (!user) {
 			delete this.data.sessions[String(token)];
-			this._save();
+			this._scheduleSave();
 			return null;
 		}
 		if (now - (sess.lastUsedAt || 0) > 60 * 60 * 1000) {
 			sess.lastUsedAt = now;
-			this._save();
+			this._scheduleSave();
 		}
 		return this.getPublicUser(user);
 	}
@@ -288,7 +343,7 @@ class JsonStore {
 		const nErr = validateNickname(cleanNickname);
 		if (nErr) return { ok: false, status: 400, error: nErr };
 		user.nickname = cleanNickname;
-		this._save();
+		this._scheduleSave();
 		return { ok: true, user: this.getPublicUser(user) };
 	}
 
@@ -321,7 +376,7 @@ class JsonStore {
 		if (this.data.matches.length > MAX_MATCHES) {
 			this.data.matches.length = MAX_MATCHES;
 		}
-		this._save();
+		this._scheduleSave();
 		return match;
 	}
 
@@ -441,7 +496,7 @@ class JsonStore {
 		if (!target.friendRequestsIn.includes(fromUser.id)) {
 			target.friendRequestsIn.push(fromUser.id);
 		}
-		this._save();
+		this._scheduleSave();
 		return {
 			ok: true,
 			status: "pending",
@@ -465,7 +520,7 @@ class JsonStore {
 			if (!user.friends.includes(requesterId)) user.friends.push(requesterId);
 			if (!requester.friends.includes(userId)) requester.friends.push(userId);
 		}
-		this._save();
+		this._scheduleSave();
 		return {
 			ok: true,
 			accepted: Boolean(accept),
@@ -485,7 +540,7 @@ class JsonStore {
 			target.friendRequestsIn = (target.friendRequestsIn || []).filter((id) => id !== userId);
 			target.friendRequestsOut = (target.friendRequestsOut || []).filter((id) => id !== userId);
 		}
-		this._save();
+		this._scheduleSave();
 		return { ok: true };
 	}
 

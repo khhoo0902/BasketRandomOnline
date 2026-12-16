@@ -67,6 +67,8 @@ WorkingDirectory=${APP_DIR}/server
 Environment=HOST=127.0.0.1
 Environment=PORT=3000
 Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=384
+Environment=MAX_ACTIVE_MATCHES=4
 ExecStart=$(command -v node) ${APP_DIR}/server/index.js
 Restart=always
 RestartSec=2

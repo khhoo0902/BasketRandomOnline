@@ -116,9 +116,12 @@ function showWaitingView(mode, pin) {
 	if (mode === "host") {
 		waitingHeading.textContent = "Share this 6-digit PIN";
 		pinDisplayWrap.hidden = false;
-		pinDisplay.textContent = formatPin(pin);
+		const hasPin = /^\d{6}$/.test(String(pin || ""));
+		pinDisplay.textContent = hasPin ? formatPin(pin) : "------";
 		copyPinBtn.hidden = false;
 		copyLinkBtn.hidden = false;
+		copyPinBtn.disabled = !hasPin;
+		copyLinkBtn.disabled = !hasPin;
 	} else {
 		waitingHeading.textContent = `Joining Lobby ${formatPin(pin)}`;
 		pinDisplayWrap.hidden = true;
@@ -137,8 +140,7 @@ function showRoomView(state) {
 function updateRoomView(state) {
 	if (!state) return;
 	roomPinBadge.textContent = `PIN ${formatPin(state.pin)}`;
-	const modeLabel = state.transportMode === "relay" ? "Relay" : "P2P";
-	roomNetBadge.textContent = `${modeLabel} · ${state.rttMs || 0} ms`;
+	roomNetBadge.textContent = `Server · ${state.rttMs || 0} ms`;
 
 	roomLeftName.textContent = state.guestName || "Opponent";
 	roomRightName.textContent = state.hostName || "Host";
@@ -372,7 +374,7 @@ createRoomBtn.addEventListener("click", () => {
 	const safeName = persistName(getTrimmedName());
 	const pin = brOnline.createLobby(safeName);
 	showWaitingView("host", pin);
-	lobbyStatus.textContent = "Connecting to signaling relay...";
+	lobbyStatus.textContent = "Connecting to game server...";
 });
 
 joinForm.addEventListener("submit", (e) => {
@@ -458,6 +460,12 @@ const uiBridge = {
 	setStatus(msg) {
 		lobbyStatus.textContent = msg;
 	},
+	setPin(pin) {
+		const hasPin = /^\d{6}$/.test(String(pin || ""));
+		pinDisplay.textContent = hasPin ? formatPin(pin) : "------";
+		copyPinBtn.disabled = !hasPin;
+		copyLinkBtn.disabled = !hasPin;
+	},
 	showError(msg) {
 		showHomeView();
 		openLobbyModal();
@@ -494,9 +502,8 @@ const uiBridge = {
 		hudRole.className = role === "host" ? "hud-pill team-right" : "hud-pill team-left";
 		onlineHud.hidden = false;
 	},
-	updateHud(rttMs, fps, transportMode = "p2p") {
-		const modeLabel = transportMode === "relay" ? "Relay" : "P2P";
-		hudNet.textContent = `${rttMs || 0} ms · ${modeLabel} · ${fps || 60} FPS`;
+	updateHud(rttMs, fps) {
+		hudNet.textContent = `${rttMs || 0} ms · Server · ${fps || 60} FPS`;
 	},
 	updateNameTags(coords, hostName, guestName) {
 		updateNameTags(coords, hostName, guestName);

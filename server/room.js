@@ -71,10 +71,12 @@ function pickFrom(arr) {
 
 function sanitizePlayerMeta(raw, fallbackName) {
 	const m = raw && typeof raw === "object" ? raw : {};
+	const cc = String(m.countryCode || "").trim().toUpperCase();
 	return {
 		name: sanitizeName(m.name, fallbackName),
 		userId: m.userId ? String(m.userId) : null,
 		username: m.username ? String(m.username) : "",
+		countryCode: /^[A-Z]{2}$/.test(cc) ? cc : "",
 		flag: String(m.flag || "🌐"),
 		device: m.device === "Mobile" ? "Mobile" : "Desktop",
 		rttMs: Math.max(0, Math.min(9999, Number(m.rttMs) || 0)),
@@ -158,6 +160,7 @@ class GameRoom {
 		return {
 			pin: this.pin,
 			hostName: this.hostMeta.name,
+			hostCountryCode: this.hostMeta.countryCode,
 			hostFlag: this.hostMeta.flag,
 			hostDevice: this.hostMeta.device,
 			hostTier: this.hostMeta.tier,
@@ -397,7 +400,13 @@ class GameRoom {
 	}
 
 	_broadcastRoomState(justJoinedRole = null) {
-		this._broadcastJson(this._buildRoomStatePayload(justJoinedRole));
+		const base = this._buildRoomStatePayload(justJoinedRole);
+		if (this.hostWs && this.hostWs.readyState === 1) {
+			this._sendJson(this.hostWs, { ...base, yourRole: "host" });
+		}
+		if (this.guestWs && this.guestWs.readyState === 1) {
+			this._sendJson(this.guestWs, { ...base, yourRole: "guest" });
+		}
 	}
 
 	_syncInputs() {

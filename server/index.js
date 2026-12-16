@@ -43,9 +43,14 @@ const MIME_TYPES = {
 	".mp4": "audio/mp4"
 };
 
-function countryCodeToFlag(cc) {
+function normalizeCountryCode(cc) {
 	const code = String(cc || "").trim().toUpperCase();
-	if (!/^[A-Z]{2}$/.test(code)) return "🌐";
+	return /^[A-Z]{2}$/.test(code) ? code : "";
+}
+
+function countryCodeToFlag(cc) {
+	const code = normalizeCountryCode(cc);
+	if (!code) return "🌐";
 	return String.fromCodePoint(
 		0x1f1e6 + (code.charCodeAt(0) - 65),
 		0x1f1e6 + (code.charCodeAt(1) - 65)
@@ -70,16 +75,17 @@ function isPrivateIp(ip) {
 	);
 }
 
-async function resolveFlag(ip, fallbackCountryCode) {
-	const fallbackFlag = countryCodeToFlag(fallbackCountryCode);
-	if (isPrivateIp(ip)) return fallbackFlag;
+async function resolveCountry(ip, fallbackCountryCode) {
+	const fallbackCc = normalizeCountryCode(fallbackCountryCode);
+	const fallbackOut = { countryCode: fallbackCc, flag: countryCodeToFlag(fallbackCc) };
+	if (isPrivateIp(ip)) return fallbackOut;
 
 	const cached = ipCountryCache.get(ip);
 	if (cached && Date.now() - cached.ts < 24 * 60 * 60 * 1000) {
-		return cached.flag !== "🌐" ? cached.flag : fallbackFlag;
+		return cached.countryCode ? { countryCode: cached.countryCode, flag: cached.flag } : fallbackOut;
 	}
 
-	if (process.env.DISABLE_GEOIP === "1") return fallbackFlag;
+	if (process.env.DISABLE_GEOIP === "1") return fallbackOut;
 
 	try {
 		const controller = new AbortController();
@@ -90,14 +96,15 @@ async function resolveFlag(ip, fallbackCountryCode) {
 		clearTimeout(timer);
 		if (res.ok) {
 			const data = await res.json();
-			const flag = countryCodeToFlag(data?.countryCode);
+			const cc = normalizeCountryCode(data?.countryCode);
+			const flag = countryCodeToFlag(cc);
 			if (ipCountryCache.size > 2000) ipCountryCache.clear();
-			ipCountryCache.set(ip, { flag, ts: Date.now() });
-			return flag !== "🌐" ? flag : fallbackFlag;
+			ipCountryCache.set(ip, { countryCode: cc, flag, ts: Date.now() });
+			return cc ? { countryCode: cc, flag } : fallbackOut;
 		}
 	} catch (_) {}
 
-	return fallbackFlag;
+	return fallbackOut;
 }
 
 function generateUniquePin() {
@@ -165,6 +172,7 @@ function getUserPresence(userId) {
 	for (const ctx of set) {
 		return {
 			online: true,
+			countryCode: ctx.countryCode || "",
 			flag: ctx.flag,
 			device: ctx.device,
 			roomPin: ctx.attachedRoom ? ctx.attachedRoom.pin : ""
@@ -204,6 +212,7 @@ function buildPlayerMeta(ctx, explicitName = "") {
 		name,
 		userId: user ? user.id : null,
 		username: user ? user.username : "",
+		countryCode: ctx.countryCode || "",
 		flag: ctx.flag || "🌐",
 		device: ctx.device === "Mobile" ? "Mobile" : "Desktop",
 		rttMs: ctx.rttMs || 0,
@@ -556,6 +565,7 @@ wss.on("connection", (ws, req) => {
 		userId: null,
 		guestName: "Player",
 		device: "Desktop",
+		countryCode: "",
 		flag: "🌐",
 		rttMs: 0,
 		attachedRoom: null,
@@ -607,13 +617,16 @@ wss.on("connection", (ws, req) => {
 			ctx.userId = user ? user.id : null;
 			ctx.guestName = sanitizeNickname(msg.guestName || msg.name, "Player");
 			ctx.device = msg.device === "Mobile" ? "Mobile" : "Desktop";
-			ctx.flag = await resolveFlag(ctx.ip, msg.countryCode);
+			const resolved = await resolveCountry(ctx.ip, msg.countryCode);
+			ctx.countryCode = resolved.countryCode;
+			ctx.flag = resolved.flag;
 
 			if (ctx.userId) addOnlineUser(ctx.userId, ctx);
 
 			sendWsJson(ws, {
 				type: "welcome",
 				user,
+				countryCode: ctx.countryCode,
 				flag: ctx.flag,
 				rooms: getRoomsList(),
 				friends: ctx.userId ? db.getFriendsOverview(ctx.userId, getUserPresence) : null
@@ -640,6 +653,7 @@ wss.on("connection", (ws, req) => {
 			sendWsJson(ws, {
 				type: "welcome",
 				user,
+				countryCode: ctx.countryCode,
 				flag: ctx.flag,
 				rooms: getRoomsList(),
 				friends: ctx.userId ? db.getFriendsOverview(ctx.userId, getUserPresence) : null
@@ -770,6 +784,7 @@ wss.on("connection", (ws, req) => {
 					fromUserId: me?.id || ctx.userId,
 					fromName: me?.nickname || ctx.guestName,
 					fromUsername: me?.username || "",
+					fromCountryCode: ctx.countryCode || "",
 					fromFlag: ctx.flag
 				});
 			}

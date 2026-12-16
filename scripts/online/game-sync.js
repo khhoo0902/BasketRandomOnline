@@ -193,10 +193,14 @@ class BasketRandomOnline {
 		// Auth & profile state
 		this.authToken = this._readStorage(TOKEN_STORAGE_KEY, "");
 		this.user = null;
+		this.isGuestMode = false;
+		this.authResolved = false;
+		this.countryCode = "";
 		this.flag = "🌐";
 		this.roomsList = [];
 		this.friendsData = { friends: [], incoming: [], outgoing: [] };
 		this.pendingJoinPin = "";
+		this.startingMatch = false;
 
 		// Side & room state
 		this.localName = sanitizePlayerName(this._readStorage(NAME_STORAGE_KEY, ""), "Player");
@@ -433,6 +437,8 @@ class BasketRandomOnline {
 		if (res.ok && res.token && res.user) {
 			this.authToken = res.token;
 			this.user = res.user;
+			this.isGuestMode = false;
+			this.authResolved = true;
 			this.localName = res.user.nickname;
 			this._writeStorage(TOKEN_STORAGE_KEY, res.token);
 			this._writeStorage(NAME_STORAGE_KEY, res.user.nickname);
@@ -449,6 +455,8 @@ class BasketRandomOnline {
 		if (res.ok && res.token && res.user) {
 			this.authToken = res.token;
 			this.user = res.user;
+			this.isGuestMode = false;
+			this.authResolved = true;
 			this.localName = res.user.nickname;
 			this._writeStorage(TOKEN_STORAGE_KEY, res.token);
 			this._writeStorage(NAME_STORAGE_KEY, res.user.nickname);
@@ -457,10 +465,24 @@ class BasketRandomOnline {
 		return res;
 	}
 
+	enterAsGuest(nickname) {
+		const safe = sanitizePlayerName(nickname || this.localName, "Player");
+		this.authToken = "";
+		this.user = null;
+		this.isGuestMode = true;
+		this.authResolved = true;
+		this.localName = safe;
+		this._writeStorage(TOKEN_STORAGE_KEY, "");
+		this._writeStorage(NAME_STORAGE_KEY, safe);
+		this.peer.updateAuth("", safe);
+		return safe;
+	}
+
 	async logoutAccount() {
 		const oldToken = this.authToken;
 		this.authToken = "";
 		this.user = null;
+		this.isGuestMode = false;
 		this.friendsData = { friends: [], incoming: [], outgoing: [] };
 		this._writeStorage(TOKEN_STORAGE_KEY, "");
 		this.peer.updateAuth("", this.localName);
@@ -569,6 +591,7 @@ class BasketRandomOnline {
 		this.soundPlayer.unlock();
 		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
 		this.localName = displayName;
+		this.role = "guest";
 		this.pendingJoinPin = String(pin).trim();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
 		this.peer.requestJoinRoom(this.pendingJoinPin, displayName);
@@ -643,6 +666,9 @@ class BasketRandomOnline {
 	hostStartMatch() {
 		this.soundPlayer.unlock();
 		if (this.role !== "host" || this.phase !== "room" || !this.peer.connected) return;
+		if (!this.remoteHelloReceived || !this.remoteRoomReady || this.startingMatch) return;
+		this.startingMatch = true;
+		this.ui?.setStartingMatch?.(true);
 		this.wantAutoFullscreen = true;
 		this.tryEnterFullscreen();
 		this.peer.sendReliable("start-match", {});
@@ -711,16 +737,18 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onWelcome = (msg) => {
+			this.authResolved = true;
 			if (msg.user) {
 				this.user = msg.user;
+				this.isGuestMode = false;
 				this.localName = msg.user.nickname;
 				this._writeStorage(NAME_STORAGE_KEY, msg.user.nickname);
 			} else if (this.authToken) {
-				// Stored token expired/invalidated on server
 				this.authToken = "";
 				this.user = null;
 				this._writeStorage(TOKEN_STORAGE_KEY, "");
 			}
+			this.countryCode = msg.countryCode || "";
 			this.flag = msg.flag || "🌐";
 			this.roomsList = Array.isArray(msg.rooms) ? msg.rooms : [];
 			if (msg.friends) {
@@ -728,6 +756,7 @@ class BasketRandomOnline {
 			}
 			this.ui?.onWelcome?.({
 				user: this.user,
+				countryCode: this.countryCode,
 				flag: this.flag,
 				rooms: this.roomsList,
 				friends: this.friendsData
@@ -764,6 +793,9 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onRoomState = (msg) => {
+			if (msg.yourRole === "host" || msg.yourRole === "guest") {
+				this.role = msg.yourRole;
+			}
 			this.pin = msg.pin || this.pin;
 			this.hostSide = msg.hostSide === "left" ? "left" : "right";
 			this.mySide = this.role === "host" ? this.hostSide : (this.hostSide === "left" ? "right" : "left");
@@ -826,6 +858,8 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onGuestLeft = (reason) => {
+			this.startingMatch = false;
+			this.ui?.setStartingMatch?.(false);
 			if (this.phase === "playing" || this.phase === "gameover") {
 				this._clearMatchBuffers();
 				this.guestMeta = null;
@@ -845,10 +879,14 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onNotice = (msg) => {
+			this.startingMatch = false;
+			this.ui?.setStartingMatch?.(false);
 			if (msg) this.ui?.showToast?.(msg, "info");
 		};
 
 		this.peer.onError = (msg) => {
+			this.startingMatch = false;
+			this.ui?.setStartingMatch?.(false);
 			if (this.phase === "playing" || this.phase === "gameover") {
 				this.leaveLobbyOrMatch();
 				this.ui?.enterLobby?.();
@@ -857,6 +895,8 @@ class BasketRandomOnline {
 		};
 
 		this.peer.onDisconnected = (reason) => {
+			this.startingMatch = false;
+			this.ui?.setStartingMatch?.(false);
 			this._clearMatchBuffers();
 			this.role = null;
 			this.pin = "";
@@ -875,7 +915,7 @@ class BasketRandomOnline {
 			} else if (this.phase === "room") {
 				if (this.role === "host" && this.hostMeta) this.hostMeta.rttMs = this.myRttMs;
 				else if (this.role === "guest" && this.guestMeta) this.guestMeta.rttMs = this.myRttMs;
-				this.ui?.updateRoom?.(this.getRoomState());
+				this.ui?.updateRoomPings?.(this.hostMeta?.rttMs || 0, this.guestMeta?.rttMs || 0);
 			}
 		};
 
@@ -888,7 +928,7 @@ class BasketRandomOnline {
 			if (this.phase === "playing") {
 				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps);
 			} else if (this.phase === "room") {
-				this.ui?.updateRoom?.(this.getRoomState());
+				this.ui?.updateRoomPings?.(hRtt, gRtt);
 			}
 		};
 
@@ -962,6 +1002,8 @@ class BasketRandomOnline {
 
 	_onServerRoundStart(msg) {
 		if (!this.runtime) return;
+		this.startingMatch = false;
+		this.ui?.setStartingMatch?.(false);
 		const gv = this.runtime.globalVars;
 		this.roundId = msg.roundId & 0xff;
 		this.hostSide = msg.hostSide === "left" ? "left" : "right";
@@ -1555,6 +1597,8 @@ class BasketRandomOnline {
 			e.code === "Space" || e.code === "KeyW" || e.code === "ArrowUp";
 
 		const isBlockedTarget = (target) => {
+			const gate = document.getElementById("auth-gate");
+			if (gate && !gate.hidden) return true;
 			const shell = document.getElementById("app-shell");
 			if (shell && !shell.hidden) return true;
 			if (document.querySelector("dialog[open]")) return true;
@@ -1563,11 +1607,14 @@ class BasketRandomOnline {
 		};
 
 		const recomputeLocalJump = () => {
+			const gate = document.getElementById("auth-gate");
+			const gateOpen = gate && !gate.hidden;
 			const shell = document.getElementById("app-shell");
 			const shellOpen = shell && !shell.hidden;
 			const next =
 				this.phase === "playing" &&
 				!this.isTabPaused() &&
+				!gateOpen &&
 				!shellOpen &&
 				!document.querySelector("dialog[open]") &&
 				(this.localKeysDown.size > 0 || this.localPointerDown);

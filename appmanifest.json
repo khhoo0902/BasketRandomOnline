@@ -8,8 +8,8 @@
 	"display": "fullscreen",
 	"display_override": ["fullscreen", "standalone"],
 	"orientation": "landscape",
-	"background_color": "#090d16",
-	"theme_color": "#090d16",
+	"background_color": "#f4f6f8",
+	"theme_color": "#ffffff",
 	"icons": [
 		{
 			"src": "icons/icon-192.png",

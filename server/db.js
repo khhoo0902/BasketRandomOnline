@@ -469,6 +469,7 @@ class JsonStore {
 			return {
 				...pub,
 				online: Boolean(presence?.online),
+				countryCode: presence?.countryCode || "",
 				flag: presence?.flag || "",
 				device: presence?.device || "",
 				inRoomPin: presence?.roomPin || ""

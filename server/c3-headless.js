@@ -558,6 +558,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		shouldBlockTimescaleChange: () => false,
 		shouldSkipRafTick: () => false,
 		overrideKeyDown: (which) => {
+			const gv = publicRuntime?.globalVars;
+			if (!gv || gv.goal !== 0 || gv.pause !== 0) return false;
 			if (which === 38 || which === "ArrowUp") return ctrl.rightFront || ctrl.rightBack;
 			if (which === 87 || which === "KeyW") return ctrl.leftFront || ctrl.leftBack;
 			return false;
@@ -704,7 +706,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 				const gv = publicRuntime?.globalVars;
 				if (!gv) return origRun(frame);
 				const prevVal = gv[sideKey];
-				const pressed = getPressed() ? 1 : 0;
+				const canControl = gv.goal === 0 && gv.pause === 0;
+				const pressed = canControl && getPressed() ? 1 : 0;
 				gv[sideKey] = pressed;
 
 				let swappedBall = null;
@@ -822,7 +825,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 				roundTracker.prevP2Score = (gv.p2Score | 0) || 0;
 			}
 			resetRoundTracker(Boolean(resetScores));
-			gv.goal = 0;
+			gv.goal = 2;
 			gv.P1Control = 0;
 			gv.P2Control = 0;
 			gv.menu = 1;

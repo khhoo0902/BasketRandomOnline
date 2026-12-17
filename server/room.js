@@ -158,6 +158,8 @@ class GameRoom {
 		this.prevP1Score = 0;
 		this.prevP2Score = 0;
 		this.goalBroadcastSentForRound = false;
+		this.roundActiveStarted = false;
+		this.roundEndedOutOfBounds = false;
 		this.matchOverSent = false;
 		this.goalTimerStartMs = 0;
 		this.pendingNextRound = false;
@@ -1166,7 +1168,7 @@ class GameRoom {
 			if (!this.headlessGame) {
 				this.headlessGame = await acquireHeadlessGame(this.rootDir, {
 					onRequestNextRound: () => {
-						if (this.goalBroadcastSentForRound) {
+						if (this.goalBroadcastSentForRound || this.roundEndedOutOfBounds) {
 							this.pendingNextRound = true;
 						}
 					}
@@ -1222,6 +1224,8 @@ class GameRoom {
 		if (this.roundId === 0) this.roundId = 1;
 		this.stateTick = 0;
 		this.goalBroadcastSentForRound = false;
+		this.roundActiveStarted = false;
+		this.roundEndedOutOfBounds = false;
 		this.matchOverSent = false;
 		this.goalTimerStartMs = 0;
 		this.pendingNextRound = false;
@@ -1308,6 +1312,9 @@ class GameRoom {
 
 					if (!this.closed && this.phase === "playing" && this.headlessGame) {
 						const scores = this.headlessGame.getScores();
+						if (scores.goal === 0) {
+							this.roundActiveStarted = true;
+						}
 						if (!this.goalBroadcastSentForRound && scores.goal >= 1 && (scores.p1Score !== this.prevP1Score || scores.p2Score !== this.prevP2Score)) {
 							this.goalBroadcastSentForRound = true;
 							this.goalTimerStartMs = now;
@@ -1321,6 +1328,9 @@ class GameRoom {
 								p1Score: this.prevP1Score,
 								p2Score: this.prevP2Score
 							});
+						} else if (this.roundActiveStarted && !this.goalBroadcastSentForRound && !this.roundEndedOutOfBounds && scores.goal >= 1) {
+							this.roundEndedOutOfBounds = true;
+							this.goalTimerStartMs = now;
 						}
 
 						const reachedWin = scores.p1Score >= winScore || scores.p2Score >= winScore;
@@ -1392,6 +1402,7 @@ class GameRoom {
 
 						const needNextRoundFallback =
 							!reachedWin &&
+							(this.goalBroadcastSentForRound || this.roundEndedOutOfBounds) &&
 							scores.goal >= 1 &&
 							this.goalTimerStartMs > 0 &&
 							now - this.goalTimerStartMs >= 2350;

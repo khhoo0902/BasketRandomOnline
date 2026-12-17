@@ -498,10 +498,10 @@ class BasketRandomOnline {
 	_getRoundBlinkIntensity(now) {
 		if (this.phase !== "playing" || !this._glowBlinkStartMs) return 0;
 		const elapsed = now - this._glowBlinkStartMs;
-		const BLINK_MS = 360; // 2 smooth blinks = 720 ms at round start, then OFF
+		const BLINK_MS = 460; // 2 crisp high-contrast blinks = 920 ms at round start, then OFF
 		if (elapsed < 0 || elapsed >= BLINK_MS * 2) return 0;
 		const phase = (elapsed % BLINK_MS) / BLINK_MS;
-		return Math.sin(phase * Math.PI);
+		return Math.pow(Math.sin(phase * Math.PI), 0.55);
 	}
 
 	_recomputePacketLoss(now) {
@@ -538,9 +538,15 @@ class BasketRandomOnline {
 
 		const origDraw = proto._DrawStandard;
 		const tmpQuad = new C3.Quad();
-		const INNER_OFFSETS = [[-0.95, 0], [0.95, 0], [0, -0.95], [0, 0.95]];
-		const OUTER_OFFSETS = [[-1.35, -1.35], [1.35, -1.35], [1.35, 1.35], [-1.35, 1.35]];
-		const ARM_OFFSETS = [[-1.05, 0], [1.05, 0], [0, -1.05], [0, 1.05]];
+		const INNER_OFFSETS = [
+			[-1.35, 0], [1.35, 0], [0, -1.35], [0, 1.35],
+			[-1.05, -1.05], [1.05, -1.05], [1.05, 1.05], [-1.05, 1.05]
+		];
+		const OUTER_OFFSETS = [
+			[-2.35, 0], [2.35, 0], [0, -2.35], [0, 2.35],
+			[-1.85, -1.85], [1.85, -1.85], [1.85, 1.85], [-1.85, 1.85]
+		];
+		const ARM_OFFSETS = [[-1.35, 0], [1.35, 0], [0, -1.35], [0, 1.35]];
 
 		proto._DrawStandard = function (wi, renderer) {
 			const online = self.__BROnline;
@@ -600,38 +606,38 @@ class BasketRandomOnline {
 			};
 
 			if (isSkin) {
-				// 1. Soft pixel-fitted golden outer aura behind skin sprite
-				const aOut = 0.28 * intensity;
-				const aIn = 0.62 * intensity;
+				// 1. Dark amber contrast rim + vivid bright gold aura fitted to character silhouette
+				const aDark = 0.85 * intensity;
+				const aGold = 0.98 * intensity;
 				renderer.SetAlphaBlend();
-				renderer.SetColorRgba(1.0 * aOut, 0.86 * aOut, 0.10 * aOut, aOut);
-				for (let k = 0; k < 4; k++) drawOffset(OUTER_OFFSETS[k][0], OUTER_OFFSETS[k][1]);
-				renderer.SetColorRgba(1.0 * aIn, 0.85 * aIn, 0.12 * aIn, aIn);
-				for (let k = 0; k < 4; k++) drawOffset(INNER_OFFSETS[k][0], INNER_OFFSETS[k][1]);
+				renderer.SetColorRgba(0.18 * aDark, 0.08 * aDark, 0.0, aDark);
+				for (let k = 0; k < OUTER_OFFSETS.length; k++) drawOffset(OUTER_OFFSETS[k][0], OUTER_OFFSETS[k][1]);
+				renderer.SetColorRgba(1.0 * aGold, 0.90 * aGold, 0.08 * aGold, aGold);
+				for (let k = 0; k < INNER_OFFSETS.length; k++) drawOffset(INNER_OFFSETS[k][0], INNER_OFFSETS[k][1]);
 
 				// 2. Normal sprite
 				renderer.SetBlendMode(wi.GetBlendMode());
 				renderer.SetColor(wi.GetPremultipliedColor());
 				renderer.Quad4(quad, tex);
 
-				// 3. Subtle warm yellow glow on the skin itself
+				// 3. Bright golden glow on the skin itself
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.28 * intensity, 0.24 * intensity, 0.02 * intensity, 1);
+				renderer.SetColorRgba(0.65 * intensity, 0.52 * intensity, 0.04 * intensity, 1);
 				renderer.Quad4(quad, tex);
 			} else {
 				// Arm has a 1px black border: additive aura keeps black pixels at 0 (no dark smudge)
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.30 * intensity, 0.25 * intensity, 0.02 * intensity, 1);
-				for (let k = 0; k < 4; k++) drawOffset(ARM_OFFSETS[k][0], ARM_OFFSETS[k][1]);
+				renderer.SetColorRgba(0.72 * intensity, 0.58 * intensity, 0.04 * intensity, 1);
+				for (let k = 0; k < ARM_OFFSETS.length; k++) drawOffset(ARM_OFFSETS[k][0], ARM_OFFSETS[k][1]);
 
 				// 2. Normal arm
 				renderer.SetBlendMode(wi.GetBlendMode());
 				renderer.SetColor(wi.GetPremultipliedColor());
 				renderer.Quad4(quad, tex);
 
-				// 3. Subtle warm yellow sheen on arm skin
+				// 3. Warm golden sheen on arm skin
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.26 * intensity, 0.22 * intensity, 0.02 * intensity, 1);
+				renderer.SetColorRgba(0.55 * intensity, 0.44 * intensity, 0.04 * intensity, 1);
 				renderer.Quad4(quad, tex);
 			}
 

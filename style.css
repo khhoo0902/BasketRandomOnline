@@ -1899,23 +1899,29 @@ progress.tier-progress::-moz-progress-bar {
 	z-index: 50;
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	justify-content: center;
-	gap: clamp(0.28rem, 0.65vw, 0.5rem);
+	gap: clamp(0.24rem, 0.6vw, 0.5rem);
 	pointer-events: none;
-	max-width: calc(100vw - max(24px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)));
+	max-width: calc(100vw - max(20px, env(safe-area-inset-left, 0px) + env(safe-area-inset-right, 0px)));
 }
 
 .hud-pill {
 	background: rgba(15, 23, 42, 0.86);
 	border: 1px solid rgba(255, 255, 255, 0.2);
 	color: #f8fafc;
-	font-size: clamp(0.74rem, 1.25vw, 0.9rem);
+	font-size: clamp(0.72rem, 1.2vw, 0.9rem);
 	font-weight: 700;
-	padding: clamp(0.28rem, 0.5vw, 0.42rem) clamp(0.58rem, 1vw, 0.85rem);
+	padding: clamp(0.26rem, 0.48vw, 0.42rem) clamp(0.52rem, 0.95vw, 0.85rem);
 	border-radius: 999px;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+}
+
+#hud-team {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .hud-pill.team-left {
@@ -1934,6 +1940,7 @@ progress.tier-progress::-moz-progress-bar {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.32rem;
+	flex-shrink: 0;
 }
 
 .hud-sep {
@@ -1963,8 +1970,9 @@ progress.tier-progress::-moz-progress-bar {
 
 .hud-icon-btn {
 	pointer-events: auto;
-	min-block-size: clamp(32px, 2.8vw, 38px);
-	min-inline-size: clamp(32px, 2.8vw, 38px);
+	flex-shrink: 0;
+	min-block-size: clamp(30px, 2.8vw, 38px);
+	min-inline-size: clamp(30px, 2.8vw, 38px);
 	padding: 0;
 	border-radius: 999px;
 	background: rgba(15, 23, 42, 0.86);
@@ -1974,13 +1982,41 @@ progress.tier-progress::-moz-progress-bar {
 
 .hud-leave {
 	pointer-events: auto;
-	min-block-size: clamp(32px, 2.8vw, 38px);
-	min-inline-size: 54px;
-	padding: 0.22rem clamp(0.65rem, 1.1vw, 0.95rem);
-	font-size: clamp(0.74rem, 1.25vw, 0.9rem);
+	flex-shrink: 0;
+	min-block-size: clamp(30px, 2.8vw, 38px);
+	min-inline-size: 50px;
+	padding: 0.22rem clamp(0.58rem, 1.05vw, 0.95rem);
+	font-size: clamp(0.72rem, 1.2vw, 0.9rem);
 	border-radius: 999px;
 	background: rgba(220, 38, 38, 0.92);
 	color: #ffffff;
+}
+
+@media (max-width: 640px), (max-height: 540px) {
+	#online-hud {
+		gap: 0.22rem;
+	}
+
+	.hud-pill {
+		font-size: 0.68rem;
+		padding: 0.22rem 0.48rem;
+	}
+
+	#hud-net {
+		gap: 0.22rem;
+	}
+
+	.hud-icon-btn {
+		min-block-size: 28px;
+		min-inline-size: 28px;
+	}
+
+	.hud-leave {
+		min-block-size: 28px;
+		min-inline-size: 46px;
+		padding: 0.2rem 0.5rem;
+		font-size: 0.68rem;
+	}
 }
 
 /* Quick Emoji Bar */

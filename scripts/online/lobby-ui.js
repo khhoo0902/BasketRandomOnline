@@ -1632,11 +1632,11 @@ window.addEventListener("storage", (e) => {
 });
 darkMql.addEventListener("change", () => applyColorScheme(getStoredColorScheme()));
 
-// Keep installed Android PWA fullscreen, or auto-enter fullscreen while in a room, on gesture
+// Keep installed Android PWA fullscreen, or auto-enter fullscreen while in a room (mobile/tablet only), on gesture
 document.addEventListener("pointerdown", () => {
 	const inRoomFlow = brOnline.phase === "room" || brOnline.phase === "playing" || brOnline.phase === "gameover";
 	if ((brOnline.isStandalonePwa() || (inRoomFlow && brOnline.wantAutoFullscreen)) && !document.fullscreenElement && !document.webkitFullscreenElement) {
-		brOnline.tryEnterFullscreen();
+		brOnline.tryAutoFullscreen();
 	}
 }, { passive: true });
 

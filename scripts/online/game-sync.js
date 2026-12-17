@@ -619,6 +619,22 @@ class BasketRandomOnline {
 		};
 	}
 
+	isMobileOrTablet() {
+		try {
+			const ua = navigator.userAgent || "";
+			if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+				return true;
+			}
+			if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) {
+				return true;
+			}
+			if (window.matchMedia?.("(pointer: coarse)")?.matches && navigator.maxTouchPoints > 0) {
+				return true;
+			}
+		} catch (_) {}
+		return false;
+	}
+
 	isStandalonePwa() {
 		try {
 			return Boolean(
@@ -629,6 +645,11 @@ class BasketRandomOnline {
 		} catch (_) {
 			return false;
 		}
+	}
+
+	tryAutoFullscreen() {
+		if (!this.isMobileOrTablet()) return;
+		this.tryEnterFullscreen();
 	}
 
 	tryEnterFullscreen() {
@@ -651,7 +672,7 @@ class BasketRandomOnline {
 				this.wantAutoFullscreen = false;
 				this.exitFullscreen(true);
 			} else {
-				this.wantAutoFullscreen = true;
+				this.wantAutoFullscreen = this.isMobileOrTablet();
 				this.tryEnterFullscreen();
 			}
 		} catch (_) {}
@@ -892,8 +913,8 @@ class BasketRandomOnline {
 		this.phase = "room";
 		this.pendingJoinPin = "";
 		this.pendingInviteUserId = autoInviteUserId || "";
-		this.wantAutoFullscreen = true;
-		this.tryEnterFullscreen();
+		this.wantAutoFullscreen = this.isMobileOrTablet();
+		this.tryAutoFullscreen();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
 		this.peer.hostRoom(displayName);
 	}
@@ -907,8 +928,8 @@ class BasketRandomOnline {
 		this.role = "guest";
 		this.pin = String(pin).trim();
 		this.pendingJoinPin = "";
-		this.wantAutoFullscreen = true;
-		this.tryEnterFullscreen();
+		this.wantAutoFullscreen = this.isMobileOrTablet();
+		this.tryAutoFullscreen();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
 		this.peer.joinRoom(this.pin, displayName);
 	}
@@ -922,8 +943,8 @@ class BasketRandomOnline {
 		this.role = "spectator";
 		this.pin = String(pin).trim();
 		this.pendingJoinPin = "";
-		this.wantAutoFullscreen = true;
-		this.tryEnterFullscreen();
+		this.wantAutoFullscreen = this.isMobileOrTablet();
+		this.tryAutoFullscreen();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
 		this.peer.spectateRoom(this.pin, displayName);
 	}
@@ -949,7 +970,7 @@ class BasketRandomOnline {
 		this.localName = displayName;
 		this.role = "guest";
 		this.pendingJoinPin = String(pin).trim();
-		this.wantAutoFullscreen = true;
+		this.wantAutoFullscreen = this.isMobileOrTablet();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
 		this.peer.requestJoinRoom(this.pendingJoinPin, displayName);
 	}
@@ -1052,15 +1073,15 @@ class BasketRandomOnline {
 		if (!this.canStartMatch || this.startingMatch) return;
 		this.startingMatch = true;
 		this.ui?.setStartingMatch?.(true);
-		this.wantAutoFullscreen = true;
-		if (this.mySeat === "play") this.tryEnterFullscreen();
+		this.wantAutoFullscreen = this.isMobileOrTablet();
+		if (this.mySeat === "play") this.tryAutoFullscreen();
 		this.peer.sendReliable("start-match", {});
 	}
 
 	toggleRoomReady() {
 		this.soundPlayer.unlock();
 		if (this.isHost || this.mySeat !== "play" || this.phase !== "room" || !this.peer.connected) return;
-		this.wantAutoFullscreen = true;
+		this.wantAutoFullscreen = this.isMobileOrTablet();
 		this.peer.sendReliable("room-ready", {});
 	}
 
@@ -1072,8 +1093,8 @@ class BasketRandomOnline {
 	requestRematch() {
 		this.soundPlayer.unlock();
 		if (this.phase !== "gameover" || !this.peer.connected || this.localRematchReady || this.isSpectator) return;
-		this.wantAutoFullscreen = true;
-		this.tryEnterFullscreen();
+		this.wantAutoFullscreen = this.isMobileOrTablet();
+		this.tryAutoFullscreen();
 		this.localRematchReady = true;
 		this.peer.sendReliable("rematch-vote", { ready: true });
 		this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount + (this.rematchReadyCount === 0 ? 1 : 0), this.rematchTotalCount, this.isSpectator);
@@ -1242,7 +1263,7 @@ class BasketRandomOnline {
 			}
 			this.ui?.enterRoom?.(this.getRoomState());
 			if (this.wantAutoFullscreen && !document.fullscreenElement && !document.webkitFullscreenElement) {
-				this.tryEnterFullscreen();
+				this.tryAutoFullscreen();
 			}
 		};
 
@@ -1277,7 +1298,7 @@ class BasketRandomOnline {
 				if (enterNeeded) {
 					this.ui?.enterRoom?.(this.getRoomState());
 					if (this.wantAutoFullscreen && !document.fullscreenElement && !document.webkitFullscreenElement) {
-						this.tryEnterFullscreen();
+						this.tryAutoFullscreen();
 					}
 				}
 				else this.ui?.updateRoom?.(this.getRoomState());
@@ -1580,7 +1601,7 @@ class BasketRandomOnline {
 		this._updateControlledGlowSets();
 
 		if (this.wantAutoFullscreen && !this.isSpectator) {
-			this.tryEnterFullscreen();
+			this.tryAutoFullscreen();
 		}
 
 		this.ui?.enterMatch?.({
@@ -2229,7 +2250,7 @@ class BasketRandomOnline {
 				}
 				e.preventDefault();
 				if (this.wantAutoFullscreen && !document.fullscreenElement) {
-					this.tryEnterFullscreen();
+					this.tryAutoFullscreen();
 				}
 				if (!this.localKeysDown.has(e.code)) {
 					this.localKeysDown.add(e.code);
@@ -2248,7 +2269,7 @@ class BasketRandomOnline {
 			if (this.phase !== "playing" || this.isTabPaused() || this.isSpectator) return;
 			if (isBlockedPointerTarget(e.target)) return;
 			if (this.wantAutoFullscreen && !document.fullscreenElement) {
-				this.tryEnterFullscreen();
+				this.tryAutoFullscreen();
 			}
 			this.localPointerDown = true;
 			recomputeLocalJump();

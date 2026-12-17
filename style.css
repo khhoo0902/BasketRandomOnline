@@ -826,9 +826,6 @@ input[type="range"].volume-slider::-moz-range-thumb {
 	width: 100dvw;
 	height: 100dvh;
 	background: var(--bg);
-	padding-top: max(6px, env(safe-area-inset-top, 0px));
-	padding-left: max(10px, env(safe-area-inset-left, 0px));
-	padding-right: max(10px, env(safe-area-inset-right, 0px));
 }
 
 .shell-header {
@@ -836,7 +833,7 @@ input[type="range"].volume-slider::-moz-range-thumb {
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.5rem;
-	padding: 0.55rem 0.9rem;
+	padding: calc(0.5rem + env(safe-area-inset-top, 0px)) max(0.9rem, env(safe-area-inset-right, 0px)) 0.5rem max(0.9rem, env(safe-area-inset-left, 0px));
 	background: var(--surface);
 	border-bottom: 1px solid var(--border);
 	flex-shrink: 0;
@@ -942,7 +939,7 @@ input[type="range"].volume-slider::-moz-range-thumb {
 	min-height: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 0.85rem 0.55rem;
+	padding: 0.85rem max(0.85rem, env(safe-area-inset-right, 0px)) 0.85rem max(0.85rem, env(safe-area-inset-left, 0px));
 	container: main / inline-size;
 	touch-action: pan-y;
 }
@@ -1284,7 +1281,7 @@ progress.tier-progress::-moz-progress-bar {
 	align-items: stretch;
 	justify-content: center;
 	gap: 0.25rem;
-	padding: 0.35rem 0.5rem max(0.35rem, env(safe-area-inset-bottom, 0px));
+	padding: 0.35rem max(0.5rem, env(safe-area-inset-right, 0px)) max(0.35rem, env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-left, 0px));
 	background: var(--surface);
 	border-top: 1px solid var(--border);
 	flex-shrink: 0;
@@ -2437,4 +2434,145 @@ dialog[open]:has(.modal-wide) {
 	background: rgba(234, 88, 12, 0.14);
 	border-color: rgba(251, 146, 60, 0.35);
 	color: #fed7aa;
+}
+
+/* Compact Mobile & Landscape Phone Layout */
+@media (max-height: 540px) {
+	:root {
+		--target-size: 36px;
+	}
+
+	.shell-header {
+		padding: calc(0.3rem + env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) 0.3rem max(0.75rem, env(safe-area-inset-left, 0px));
+	}
+
+	.shell-header .brand-logo {
+		width: 26px;
+		height: 26px;
+		border-radius: 7px;
+	}
+
+	.brand-title {
+		font-size: 0.9rem;
+	}
+
+	.account-pill {
+		padding: 0.2rem 0.55rem;
+		font-size: 0.76rem;
+		min-block-size: 34px;
+	}
+
+	.shell-main {
+		padding: 0.5rem max(0.75rem, env(safe-area-inset-right, 0px)) 0.5rem max(0.75rem, env(safe-area-inset-left, 0px));
+	}
+
+	.page-stack,
+	.room-layout {
+		gap: 0.5rem;
+		max-width: 780px;
+	}
+
+	.card {
+		padding: 0.65rem 0.8rem;
+		border-radius: 12px;
+	}
+
+	.card-head {
+		margin-bottom: 0.4rem;
+	}
+
+	.hero-card,
+	.section-card {
+		gap: 0.45rem;
+	}
+
+	.card-head h2,
+	.section-card h2,
+	.hero-card h2 {
+		font-size: 0.9rem;
+	}
+
+	.btn-lg {
+		min-block-size: 38px;
+		padding: 0.45rem 0.9rem;
+		font-size: 0.88rem;
+	}
+
+	.btn-sm,
+	.btn-xs {
+		min-block-size: 32px;
+		font-size: 0.76rem;
+		padding: 0.22rem 0.55rem;
+	}
+
+	input[type="text"],
+	input[type="password"],
+	input[type="search"],
+	select {
+		min-block-size: 38px;
+		padding: 0.35rem 0.65rem;
+		font-size: 0.86rem;
+	}
+
+	.list-row {
+		padding: 0.45rem 0.65rem;
+	}
+
+	.empty-state {
+		padding: 0.9rem 0.75rem;
+		font-size: 0.82rem;
+	}
+
+	.bottom-nav {
+		padding: 0.25rem max(0.5rem, env(safe-area-inset-right, 0px)) max(0.25rem, env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-left, 0px));
+	}
+
+	.nav-item {
+		flex-direction: row;
+		min-block-size: 36px;
+		padding: 0.25rem 0.7rem;
+		gap: 0.35rem;
+		font-size: 0.76rem;
+		max-width: 140px;
+	}
+
+	.nav-icon .ui-icon {
+		width: 18px;
+		height: 18px;
+	}
+
+	.auth-gate-card {
+		padding: 0.9rem 1rem;
+	}
+
+	.gate-brand {
+		margin-bottom: 0.65rem;
+	}
+
+	.room-topbar {
+		padding: 0.45rem 0.7rem;
+		gap: 0.4rem;
+	}
+
+	.browser-warn-banner {
+		padding: 0.42rem 0.65rem;
+		font-size: 0.75rem;
+		margin-bottom: 0.5rem;
+	}
+
+	.browser-warn-shell {
+		margin: 0.4rem auto 0;
+	}
+}
+
+@media (max-height: 540px) and (min-width: 580px) {
+	#page-play:not([hidden]) {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		align-items: stretch;
+	}
+
+	#page-play > .list-card {
+		grid-column: 1 / -1;
+	}
 }

@@ -2259,7 +2259,6 @@ const uiBridge = {
 			(isHost ? backRoomBtn : backLobbyBtn).focus();
 		} else {
 			const youWon = winnerSide === mySide;
-			brOnline.playUiSound(youWon ? "win" : "lose");
 			gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
 			rematchBtn.hidden = false;
 			rematchBtn.disabled = false;

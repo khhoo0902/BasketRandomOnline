@@ -2058,6 +2058,8 @@ class BasketRandomOnline {
 
 	_onMatchOver(msg) {
 		this.phase = "gameover";
+		this.soundPlayer.unlock();
+		this.soundPlayer.playBits(512);
 		this._glowBlinkStartMs = 0;
 		this._updateControlledGlowSets();
 		this.localAway = false;

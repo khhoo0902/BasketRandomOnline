@@ -419,6 +419,49 @@ for (const btn of document.querySelectorAll(".emote-btn")) {
 	btn.appendChild(createEmoteNode(btn.dataset.emoji));
 }
 
+// Recommend Chromium if Safari / WebKit kernel is detected
+function detectSafariKernel() {
+	const ua = navigator.userAgent || "";
+	const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+	if (isIOS) return { detected: true, isIOS: true };
+	const isSafariUA = /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|Firefox|FxiOS|SamsungBrowser|UCBrowser/i.test(ua);
+	const isAppleVendor = navigator.vendor === "Apple Computer, Inc.";
+	return { detected: isSafariUA || isAppleVendor, isIOS: false };
+}
+
+(function initBrowserWarning() {
+	const info = detectSafariKernel();
+	if (!info.detected) return;
+	let dismissed = false;
+	try {
+		dismissed = sessionStorage.getItem("br_safari_warn_dismissed") === "1";
+	} catch (_) {}
+	if (dismissed) return;
+
+	const msg = info.isIOS
+		? "Safari / WebKit engine detected. This game has known bugs on Safari/WebKit — for the best experience, switch to a Chromium browser (Chrome, Edge, or Brave) on desktop or Android."
+		: "Safari (WebKit) detected. Safari has known bugs with this game — we recommend switching to a Chromium browser (Chrome, Edge, or Brave).";
+
+	const banners = [
+		document.getElementById("gate-browser-warn"),
+		document.getElementById("lobby-browser-warn")
+	].filter(Boolean);
+
+	for (const banner of banners) {
+		const textEl = banner.querySelector(".browser-warn-text");
+		const closeBtn = banner.querySelector(".browser-warn-close");
+		if (textEl) textEl.textContent = msg;
+		if (closeBtn) {
+			setIconContent(closeBtn, "close", 16);
+			closeBtn.addEventListener("click", () => {
+				for (const b of banners) b.hidden = true;
+				try { sessionStorage.setItem("br_safari_warn_dismissed", "1"); } catch (_) {}
+			});
+		}
+		banner.hidden = false;
+	}
+})();
+
 function formatPin(pin) {
 	const s = String(pin || "").trim();
 	return s.length === 6 ? `${s.slice(0, 3)} ${s.slice(3)}` : s;

@@ -2396,3 +2396,45 @@ dialog[open]:has(.modal-wide) {
 .error-card h1 {
 	color: var(--red);
 }
+
+.browser-warn-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.65rem;
+	padding: 0.6rem 0.75rem;
+	margin-bottom: 0.85rem;
+	border-radius: 10px;
+	background: #fff7ed;
+	border: 1px solid #fdba74;
+	color: #9a3412;
+	font-size: 0.8rem;
+	line-height: 1.35;
+	font-weight: 500;
+}
+
+.browser-warn-banner[hidden] {
+	display: none;
+}
+
+.browser-warn-shell {
+	max-width: 960px;
+	width: calc(100% - 2rem);
+	margin: 0.65rem auto 0;
+}
+
+.browser-warn-close {
+	flex-shrink: 0;
+	color: inherit;
+	opacity: 0.8;
+}
+
+.browser-warn-close:hover {
+	opacity: 1;
+}
+
+:root[data-theme="dark"] .browser-warn-banner {
+	background: rgba(234, 88, 12, 0.14);
+	border-color: rgba(251, 146, 60, 0.35);
+	color: #fed7aa;
+}

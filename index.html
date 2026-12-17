@@ -57,6 +57,11 @@ window.addEventListener("keydown", function(e) {
 			</button>
 		</div>
 
+		<div id="gate-browser-warn" class="browser-warn-banner" role="status" hidden>
+			<span class="browser-warn-text"></span>
+			<button type="button" class="btn-ghost icon-only-btn browser-warn-close" aria-label="Dismiss browser notice"></button>
+		</div>
+
 		<div id="gate-loading" class="gate-loading">
 			<span class="spinner" aria-hidden="true"></span>
 			<span>Connecting...</span>
@@ -149,6 +154,11 @@ window.addEventListener("keydown", function(e) {
 			<button type="button" id="account-btn" class="account-pill"></button>
 		</div>
 	</header>
+
+	<div id="lobby-browser-warn" class="browser-warn-banner browser-warn-shell" role="status" hidden>
+		<span class="browser-warn-text"></span>
+		<button type="button" class="btn-ghost icon-only-btn browser-warn-close" aria-label="Dismiss browser notice"></button>
+	</div>
 
 	<div id="toast-banner" class="toast-banner" hidden role="status" aria-live="polite">
 		<span id="toast-text"></span>

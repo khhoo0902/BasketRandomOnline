@@ -30,13 +30,13 @@ const ELO_TIERS = [
 const ELO_TIERS_ASC = [...ELO_TIERS].reverse();
 
 const STAT_WEIGHTS = {
-	longGoals: 1.5,
-	shortGoals: 1.0,
-	blocks: 0.65,
-	assists: 0.55,
-	steals: 0.50,
-	rebounds: 0.25,
-	turnovers: -0.45
+	longGoals: 3.5,
+	shortGoals: 2.0,
+	assists: 1.5,
+	steals: 1.25,
+	blocks: 0.8,
+	rebounds: 0.5,
+	turnovers: -1.0
 };
 
 function emptyStats() {
@@ -137,7 +137,7 @@ function calculateEloDelta({ winnerElo = DEFAULT_ELO, loserElo = DEFAULT_ELO, wi
 		deltaW = Math.max(3, Math.round(baseW));
 		deltaL = Math.min(-3, Math.round(baseL * 1.15));
 	} else {
-		const dW = Math.tanh((psW - psL) / 10);
+		const dW = Math.tanh((psW - psL) / 20);
 		const dL = -dW;
 		const multW = dW >= 0 ? 1 + 0.4 * dW : 1 + 0.2 * dW;
 		const multL = dL >= 0 ? 1 - 0.25 * dL : 1 - 0.35 * dL;

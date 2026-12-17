@@ -2436,13 +2436,13 @@ dialog[open]:has(.modal-wide) {
 	color: #fed7aa;
 }
 
-.shell-main > .page-stack,
-.shell-main > .room-layout {
-	zoom: 0.8;
-}
-
 /* Compact Mobile & Landscape Phone Layout */
 @media (max-height: 540px), (pointer: coarse) {
+	.shell-main > .page-stack,
+	.shell-main > .room-layout {
+		zoom: 0.8;
+	}
+
 	.shell-header {
 		padding-left: max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
 		padding-right: max(28px, calc(env(safe-area-inset-right, 0px) + 12px));

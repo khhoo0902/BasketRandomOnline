@@ -77,12 +77,12 @@ const CHIP_CONFIGS = {
 };
 
 const STAT_ROWS_CONFIG = [
-	{ key: "longGoals", label: "Long Goal (1.5×)" },
-	{ key: "shortGoals", label: "Short Goal (1.0×)" },
-	{ key: "assists", label: "Assist (0.75×)" },
-	{ key: "steals", label: "Steal (0.35×)" },
-	{ key: "rebounds", label: "Rebound (0.25×)" },
-	{ key: "turnovers", label: "Turnover (-0.35×)" }
+	{ key: "longGoals", label: "Long Goal" },
+	{ key: "shortGoals", label: "Short Goal" },
+	{ key: "assists", label: "Assist" },
+	{ key: "steals", label: "Steal" },
+	{ key: "rebounds", label: "Rebound" },
+	{ key: "turnovers", label: "Turnover" }
 ];
 
 function createSvgIcon(name, size = 20) {

@@ -2439,7 +2439,8 @@ dialog[open]:has(.modal-wide) {
 /* Compact Mobile & Landscape Phone Layout */
 @media (max-height: 540px), (pointer: coarse) {
 	.shell-main > .page-stack,
-	.shell-main > .room-layout {
+	.shell-main > .room-layout,
+	.auth-gate-card {
 		zoom: 0.8;
 	}
 

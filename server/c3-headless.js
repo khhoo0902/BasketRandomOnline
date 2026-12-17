@@ -591,6 +591,9 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 			}
 		},
 		onInterceptRestartLayout: () => {
+			if (internalRuntime?.GetLayoutManager?.()?.IsPendingChangeMainLayout?.()) {
+				return true;
+			}
 			if (activeCallbacks.onRequestNextRound) {
 				activeCallbacks.onRequestNextRound();
 				return true;
@@ -836,6 +839,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 			const lm = internalRuntime.GetLayoutManager();
 			const running = lm.GetMainRunningLayout();
 			if (running && !lm.IsPendingChangeMainLayout()) {
+				internalRuntime.GetEventSheetManager().ClearAllScheduledWaits();
 				lm.ChangeMainLayout(running);
 				internalRuntime.GetEventSheetManager().ResetAllGroupsInitialActivation();
 			}

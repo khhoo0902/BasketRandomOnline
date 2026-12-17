@@ -1166,7 +1166,9 @@ class GameRoom {
 			if (!this.headlessGame) {
 				this.headlessGame = await acquireHeadlessGame(this.rootDir, {
 					onRequestNextRound: () => {
-						this.pendingNextRound = true;
+						if (this.goalBroadcastSentForRound) {
+							this.pendingNextRound = true;
+						}
 					}
 				});
 			}
@@ -1392,7 +1394,7 @@ class GameRoom {
 							!reachedWin &&
 							scores.goal >= 1 &&
 							this.goalTimerStartMs > 0 &&
-							now - this.goalTimerStartMs >= 2000;
+							now - this.goalTimerStartMs >= 2350;
 
 						if ((this.pendingNextRound || needNextRoundFallback) && !reachedWin) {
 							this._beginRound(false);

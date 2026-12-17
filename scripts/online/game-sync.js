@@ -544,6 +544,29 @@ class BasketRandomOnline {
 
 		proto._DrawStandard = function (wi, renderer) {
 			const online = self.__BROnline;
+			const name = this._objectClass?.GetName?.();
+			if (online && (online.phase === "playing" || online.phase === "gameover") && name === "scoreBG") {
+				origDraw.call(this, wi, renderer);
+				let quad = this._bquadRef;
+				if (this._runtime.IsPixelRoundingEnabled()) quad = wi.PixelRoundQuad(quad);
+				const tex = this._currentQuadTex;
+				const c = wi.GetUnpremultipliedColor();
+				const r = c.getR();
+				const b = c.getB();
+				renderer.SetNamedBlendMode("additive");
+				if (r > b + 0.1) {
+					renderer.SetColorRgba(0.86, 0.24, 0.24, 1);
+				} else if (b > r + 0.1) {
+					renderer.SetColorRgba(0.24, 0.52, 0.88, 1);
+				} else {
+					renderer.SetColorRgba(0.28, 0.28, 0.28, 1);
+				}
+				renderer.Quad4(quad, tex);
+				renderer.SetBlendMode(wi.GetBlendMode());
+				renderer.SetColor(wi.GetPremultipliedColor());
+				return;
+			}
+
 			if (
 				!online ||
 				online.phase !== "playing" ||
@@ -552,7 +575,6 @@ class BasketRandomOnline {
 				return origDraw.call(this, wi, renderer);
 			}
 
-			const name = this._objectClass?.GetName?.();
 			const isSkin = online._controlledSkinNames.has(name);
 			const isArm = !isSkin && online._controlledArmNames.has(name);
 			if (!isSkin && !isArm) {
@@ -1651,6 +1673,7 @@ class BasketRandomOnline {
 			const lm = ir.GetLayoutManager();
 			const running = lm.GetMainRunningLayout();
 			if (running && !lm.IsPendingChangeMainLayout()) {
+				ir.GetEventSheetManager().ClearAllScheduledWaits();
 				lm.ChangeMainLayout(running);
 				ir.GetEventSheetManager().ResetAllGroupsInitialActivation();
 			}
@@ -1682,6 +1705,14 @@ class BasketRandomOnline {
 		this._cleanupOriginalUI(runtime);
 		this._syncC3Volume();
 		this._setGroupsActive(ALWAYS_DISABLED_GROUPS, false);
+
+		const bgLayer = runtime.layout?.getLayer(0);
+		const place = this.activeRoundConfig?.rndPlace;
+		if (bgLayer) {
+			if (place === 1) bgLayer.backgroundColor = [229 / 255, 229 / 255, 229 / 255];
+			else if (place === 2) bgLayer.backgroundColor = [162 / 255, 226 / 255, 253 / 255];
+			else if (place === 3) bgLayer.backgroundColor = [100 / 255, 100 / 255, 100 / 255];
+		}
 
 		if (this.phase === "playing") {
 			runtime.timeScale = this.isTabPaused() ? 0 : 1;
@@ -2030,11 +2061,11 @@ class BasketRandomOnline {
 			const isLeftTag = bg.instVars?.which === 0;
 			try {
 				if (this.isSpectator || this.mySide === "spectator") {
-					bg.colorRgb = isLeftTag ? [1, 0.28, 0.28] : [0.3, 0.62, 1];
+					bg.colorRgb = isLeftTag ? [1, 0.56, 0.56] : [0.56, 0.80, 1];
 				} else {
 					const isMyTag = (isLeftTag && this.mySide === "left") || (!isLeftTag && this.mySide === "right");
 					if (isMyTag) {
-						bg.colorRgb = this.mySide === "left" ? [1, 0.28, 0.28] : [0.3, 0.62, 1];
+						bg.colorRgb = this.mySide === "left" ? [1, 0.56, 0.56] : [0.56, 0.80, 1];
 					} else {
 						bg.colorRgb = [1, 1, 1]; // keep opponent score tag grey
 					}

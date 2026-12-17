@@ -1390,7 +1390,7 @@ class GameRoom {
 								const format = this.getMatchFormat() || "1v1";
 
 								const rawStats = this.headlessGame.getMatchStats?.();
-								const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, turnovers: 0 };
+								const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, blocks: 0, turnovers: 0 };
 								const getPStat = (member) => {
 									const base = (member && rawStats?.players?.[member.id]) || emptyStat;
 									return { ...base, ps: computePerformanceScore(base) };

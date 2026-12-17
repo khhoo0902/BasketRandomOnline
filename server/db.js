@@ -10,7 +10,7 @@ const scryptAsync = util.promisify(crypto.scrypt);
 const DEFAULT_DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "db.json");
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MATCHES = 2000;
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const DEFAULT_ELO = 1000;
 const ELO_FLOOR = 100;
 
@@ -32,10 +32,11 @@ const ELO_TIERS_ASC = [...ELO_TIERS].reverse();
 const STAT_WEIGHTS = {
 	longGoals: 1.5,
 	shortGoals: 1.0,
-	assists: 0.75,
-	steals: 0.35,
+	blocks: 0.65,
+	assists: 0.55,
+	steals: 0.50,
 	rebounds: 0.25,
-	turnovers: -0.35
+	turnovers: -0.45
 };
 
 function emptyStats() {
@@ -45,6 +46,7 @@ function emptyStats() {
 		rebounds: 0,
 		assists: 0,
 		steals: 0,
+		blocks: 0,
 		turnovers: 0
 	};
 }
@@ -57,6 +59,7 @@ function normalizeStats(raw) {
 		rebounds: Math.max(0, s.rebounds | 0),
 		assists: Math.max(0, s.assists | 0),
 		steals: Math.max(0, s.steals | 0),
+		blocks: Math.max(0, s.blocks | 0),
 		turnovers: Math.max(0, s.turnovers | 0)
 	};
 }
@@ -66,6 +69,7 @@ function computePerformanceScore(raw) {
 	const ps =
 		s.longGoals * STAT_WEIGHTS.longGoals +
 		s.shortGoals * STAT_WEIGHTS.shortGoals +
+		s.blocks * STAT_WEIGHTS.blocks +
 		s.assists * STAT_WEIGHTS.assists +
 		s.steals * STAT_WEIGHTS.steals +
 		s.rebounds * STAT_WEIGHTS.rebounds +
@@ -254,6 +258,7 @@ class JsonStore {
 	}
 
 	_migrateToV2() {
+		console.log(`[DB] Resetting Elo, stats & match history for schema v${SCHEMA_VERSION}`);
 		this.data.schemaVersion = SCHEMA_VERSION;
 		for (const user of Object.values(this.data.users)) {
 			user.elo = DEFAULT_ELO;
@@ -524,6 +529,7 @@ class JsonStore {
 				rebounds: cur.rebounds + s.rebounds,
 				assists: cur.assists + s.assists,
 				steals: cur.steals + s.steals,
+				blocks: cur.blocks + s.blocks,
 				turnovers: cur.turnovers + s.turnovers
 			};
 		};

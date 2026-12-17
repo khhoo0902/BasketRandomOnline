@@ -81,6 +81,7 @@ const STAT_ROWS_CONFIG = [
 	{ key: "shortGoals", label: "Short Goal" },
 	{ key: "assists", label: "Assist" },
 	{ key: "steals", label: "Steal" },
+	{ key: "blocks", label: "Block" },
 	{ key: "rebounds", label: "Rebound" },
 	{ key: "turnovers", label: "Turnover" }
 ];
@@ -239,6 +240,7 @@ const myStatLg = document.getElementById("my-stat-lg");
 const myStatSg = document.getElementById("my-stat-sg");
 const myStatAst = document.getElementById("my-stat-ast");
 const myStatStl = document.getElementById("my-stat-stl");
+const myStatBlk = document.getElementById("my-stat-blk");
 const myStatReb = document.getElementById("my-stat-reb");
 const myStatTo = document.getElementById("my-stat-to");
 const profileNicknameForm = document.getElementById("profile-nickname-form");
@@ -340,6 +342,7 @@ const vpStatLg = document.getElementById("vp-stat-lg");
 const vpStatSg = document.getElementById("vp-stat-sg");
 const vpStatAst = document.getElementById("vp-stat-ast");
 const vpStatStl = document.getElementById("vp-stat-stl");
+const vpStatBlk = document.getElementById("vp-stat-blk");
 const vpStatReb = document.getElementById("vp-stat-reb");
 const vpStatTo = document.getElementById("vp-stat-to");
 const vpAddFriendBtn = document.getElementById("vp-add-friend-btn");
@@ -621,6 +624,7 @@ function renderMyProfileSummary(u) {
 	myStatSg.textContent = String(st.shortGoals | 0);
 	myStatAst.textContent = String(st.assists | 0);
 	myStatStl.textContent = String(st.steals | 0);
+	if (myStatBlk) myStatBlk.textContent = String(st.blocks | 0);
 	myStatReb.textContent = String(st.rebounds | 0);
 	myStatTo.textContent = String(st.turnovers | 0);
 	if (document.activeElement !== profileNicknameInput) {
@@ -1036,6 +1040,7 @@ function renderMatchHistoryList(container, list) {
 				`SG ${s.shortGoals | 0}`,
 				`AST ${s.assists | 0}`,
 				`STL ${s.steals | 0}`,
+				`BLK ${s.blocks | 0}`,
 				`REB ${s.rebounds | 0}`,
 				`TO ${s.turnovers | 0}`
 			]) {
@@ -1090,6 +1095,7 @@ async function openPlayerProfileModal(userId) {
 	vpStatSg.textContent = String(st.shortGoals | 0);
 	vpStatAst.textContent = String(st.assists | 0);
 	vpStatStl.textContent = String(st.steals | 0);
+	if (vpStatBlk) vpStatBlk.textContent = String(st.blocks | 0);
 	vpStatReb.textContent = String(st.rebounds | 0);
 	vpStatTo.textContent = String(st.turnovers | 0);
 
@@ -2266,7 +2272,7 @@ const uiBridge = {
 
 				const colHead = document.createElement("div");
 				colHead.className = "boxscore-grid is-head";
-				for (const h of ["Player", "LG", "SG", "AST", "STL", "REB", "TO", "PS"]) {
+				for (const h of ["Player", "LG", "SG", "AST", "STL", "BLK", "REB", "TO", "PS"]) {
 					const s = document.createElement("span");
 					s.className = h === "Player" ? "" : "boxscore-num";
 					s.textContent = h;
@@ -2293,7 +2299,7 @@ const uiBridge = {
 					}
 					row.appendChild(pCell);
 
-					for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.rebounds, p.turnovers]) {
+					for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.blocks, p.rebounds, p.turnovers]) {
 						const c = document.createElement("span");
 						c.className = "boxscore-num";
 						c.textContent = String(val | 0);

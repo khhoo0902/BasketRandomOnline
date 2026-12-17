@@ -335,9 +335,8 @@ class BasketRandomOnline {
 		// Emotes above character heads (indexed 0..3 matching parts 0..3)
 		this.activeEmotes = [null, null, null, null];
 
-		// Display FPS tracking (capped at 120 FPS during playing)
+		// Display FPS tracking (uncapped during playing)
 		this.lastStepMs = 0;
-		this.lastPlayRenderMs = 0;
 		this.fpsFrames = 0;
 		this.fpsLastMs = 0;
 		this.currentFps = 60;
@@ -381,6 +380,7 @@ class BasketRandomOnline {
 		// Pre-allocated C3 instance cache & name tag buffers (zero alloc per render frame)
 		this._cachedRefs = {
 			parts: new Array(12).fill(null),
+			pause: null,
 			ball: null,
 			ballCol: null,
 			ballLine: null,
@@ -392,18 +392,14 @@ class BasketRandomOnline {
 			rightNet: null,
 			lowestNet: null
 		};
+		this._controlledSkinNames = new Set();
+		this._controlledArmNames = new Set();
+		this._glowHookInstalled = false;
 		this._nameTagCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
 		this._emoteCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
-		this._highlightQuads = Array.from({ length: 4 }, () =>
-			Array.from({ length: 3 }, () => ({
-				valid: false,
-				x0: 0, y0: 0, x1: 0, y1: 0, x2: 0, y2: 0, x3: 0, y3: 0
-			}))
-		);
 		this._nameTagPayload = {
 			coords: this._nameTagCoords,
 			emoteCoords: this._emoteCoords,
-			highlightQuads: this._highlightQuads,
 			charNames: this.charNames,
 			yourCharIndices: this.yourCharIndices,
 			mySide: "",
@@ -442,6 +438,7 @@ class BasketRandomOnline {
 	attachRuntime(runtime) {
 		this.runtime = runtime;
 		this._syncC3Volume();
+		this._installSpriteGlowHook();
 		this._applyLobbyPause();
 	}
 
@@ -473,6 +470,109 @@ class BasketRandomOnline {
 			audioSdk.SetSilent?.(0);
 			audioSdk._isSilent = true;
 		} catch (_) {}
+	}
+
+	_updateControlledGlowSets() {
+		this._controlledSkinNames.clear();
+		this._controlledArmNames.clear();
+		if (
+			this.phase === "playing" &&
+			!this.isSpectator &&
+			this.mySide !== "spectator" &&
+			Array.isArray(this.yourCharIndices)
+		) {
+			for (let i = 0; i < this.yourCharIndices.length; i++) {
+				const idx = this.yourCharIndices[i];
+				if (idx >= 0 && idx < 4) {
+					this._controlledSkinNames.add(PART_NAMES[idx]);
+					this._controlledSkinNames.add(PART_NAMES[4 + idx]);
+					this._controlledArmNames.add(PART_NAMES[8 + idx]);
+				}
+			}
+		}
+	}
+
+	_installSpriteGlowHook() {
+		if (this._glowHookInstalled) return;
+		const C3 = self.C3;
+		const proto = C3?.Plugins?.Sprite?.Instance?.prototype;
+		if (!proto || typeof proto._DrawStandard !== "function" || !C3.Quad) return;
+		this._glowHookInstalled = true;
+
+		const origDraw = proto._DrawStandard;
+		const tmpQuad = new C3.Quad();
+		const INNER_OFFSETS = [[-0.95, 0], [0.95, 0], [0, -0.95], [0, 0.95]];
+		const OUTER_OFFSETS = [[-1.35, -1.35], [1.35, -1.35], [1.35, 1.35], [-1.35, 1.35]];
+		const ARM_OFFSETS = [[-1.05, 0], [1.05, 0], [0, -1.05], [0, 1.05]];
+
+		proto._DrawStandard = function (wi, renderer) {
+			const online = self.__BROnline;
+			if (
+				!online ||
+				online.phase !== "playing" ||
+				(online._controlledSkinNames.size === 0 && online._controlledArmNames.size === 0)
+			) {
+				return origDraw.call(this, wi, renderer);
+			}
+
+			const name = this._objectClass?.GetName?.();
+			const isSkin = online._controlledSkinNames.has(name);
+			const isArm = !isSkin && online._controlledArmNames.has(name);
+			if (!isSkin && !isArm) {
+				return origDraw.call(this, wi, renderer);
+			}
+
+			let quad = this._bquadRef;
+			if (this._runtime.IsPixelRoundingEnabled()) quad = wi.PixelRoundQuad(quad);
+			const tex = this._currentQuadTex;
+			const drawOffset = (ox, oy) => {
+				tmpQuad.set(
+					quad._tlx + ox, quad._tly + oy,
+					quad._trx + ox, quad._try + oy,
+					quad._brx + ox, quad._bry + oy,
+					quad._blx + ox, quad._bly + oy
+				);
+				renderer.Quad4(tmpQuad, tex);
+			};
+
+			if (isSkin) {
+				// 1. Soft pixel-fitted golden outer aura behind skin sprite
+				renderer.SetAlphaBlend();
+				renderer.SetColorRgba(1.0 * 0.28, 0.86 * 0.28, 0.10 * 0.28, 0.28);
+				for (let k = 0; k < 4; k++) drawOffset(OUTER_OFFSETS[k][0], OUTER_OFFSETS[k][1]);
+				renderer.SetColorRgba(1.0 * 0.62, 0.85 * 0.62, 0.12 * 0.62, 0.62);
+				for (let k = 0; k < 4; k++) drawOffset(INNER_OFFSETS[k][0], INNER_OFFSETS[k][1]);
+
+				// 2. Normal sprite
+				renderer.SetBlendMode(wi.GetBlendMode());
+				renderer.SetColor(wi.GetPremultipliedColor());
+				renderer.Quad4(quad, tex);
+
+				// 3. Subtle warm yellow glow on the skin itself
+				renderer.SetNamedBlendMode("additive");
+				renderer.SetColorRgba(0.28, 0.24, 0.02, 1);
+				renderer.Quad4(quad, tex);
+			} else {
+				// Arm has a 1px black border: additive aura keeps black pixels at 0 (no dark smudge)
+				renderer.SetNamedBlendMode("additive");
+				renderer.SetColorRgba(0.30, 0.25, 0.02, 1);
+				for (let k = 0; k < 4; k++) drawOffset(ARM_OFFSETS[k][0], ARM_OFFSETS[k][1]);
+
+				// 2. Normal arm
+				renderer.SetBlendMode(wi.GetBlendMode());
+				renderer.SetColor(wi.GetPremultipliedColor());
+				renderer.Quad4(quad, tex);
+
+				// 3. Subtle warm yellow sheen on arm skin
+				renderer.SetNamedBlendMode("additive");
+				renderer.SetColorRgba(0.26, 0.22, 0.02, 1);
+				renderer.Quad4(quad, tex);
+			}
+
+			// Restore exact instance state for subsequent batch items
+			renderer.SetBlendMode(wi.GetBlendMode());
+			renderer.SetColor(wi.GetPremultipliedColor());
+		};
 	}
 
 	isStandalonePwa() {
@@ -556,15 +656,11 @@ class BasketRandomOnline {
 
 	shouldSkipRafTick(timestamp) {
 		if (!this.runtime) return false;
-		const now = timestamp || performance.now();
-		// Enforce 120 FPS render ceiling during active matches for high-Hz fairness
+		// Uncap display FPS during active matches! Throttle only when idle in lobby/room.
 		if (this.phase === "playing" && !this.isTabPaused()) {
-			if (this.lastPlayRenderMs && now - this.lastPlayRenderMs < 7.68) {
-				return true;
-			}
-			this.lastPlayRenderMs = now;
 			return false;
 		}
+		const now = timestamp || performance.now();
 		if (!this.lastStepMs) {
 			this.lastStepMs = now;
 			return false;
@@ -948,6 +1044,7 @@ class BasketRandomOnline {
 	_invalidateCachedRefs() {
 		const refs = this._cachedRefs;
 		refs.parts.fill(null);
+		refs.pause = null;
 		refs.ball = null;
 		refs.ballCol = null;
 		refs.ballLine = null;
@@ -968,6 +1065,7 @@ class BasketRandomOnline {
 				refs.parts[i] = objs[PART_NAMES[i]]?.getFirstInstance() || null;
 			}
 		}
+		if (!isInstAlive(refs.pause)) refs.pause = objs.pause?.getFirstInstance() || null;
 		if (!isInstAlive(refs.ball)) refs.ball = objs.balls?.getFirstInstance() || null;
 		if (!isInstAlive(refs.ballCol)) refs.ballCol = objs.ballCol?.getFirstInstance() || null;
 		if (!isInstAlive(refs.ballLine)) refs.ballLine = objs.ballLine?.getFirstInstance() || null;
@@ -1000,6 +1098,8 @@ class BasketRandomOnline {
 	_clearMatchBuffers() {
 		this._clearAllInputs();
 		this._invalidateCachedRefs();
+		this._controlledSkinNames?.clear();
+		this._controlledArmNames?.clear();
 		this.snapshots.length = 0;
 		this.snapshotPoolIdx = 0;
 		this.hasRenderTick = false;
@@ -1009,7 +1109,6 @@ class BasketRandomOnline {
 		this.lastArrivalMs = 0;
 		this.jitterMs = 2;
 		this.lastStepMs = 0;
-		this.lastPlayRenderMs = 0;
 		this.clientGroupsLockedForRound = -1;
 		this.localRoomReady = false;
 		this.remoteRoomReady = false;
@@ -1396,7 +1495,6 @@ class BasketRandomOnline {
 		this.lastArrivalMs = 0;
 		this.clientGroupsLockedForRound = -1;
 		this.lastStepMs = 0;
-		this.lastPlayRenderMs = 0;
 		this.appliedBallZMode = 5;
 		this.goalPlayedForRound = -1;
 		this.localRoomReady = false;
@@ -1410,6 +1508,7 @@ class BasketRandomOnline {
 		this._clearAllInputs();
 		this.pendingSeed = msg.seed >>> 0;
 		this.phase = "playing";
+		this._updateControlledGlowSets();
 
 		if (this.wantAutoFullscreen && !this.isSpectator) {
 			this.tryEnterFullscreen();
@@ -1537,6 +1636,11 @@ class BasketRandomOnline {
 		if (this.roundTicksElapsed < 3) {
 			this._cleanupOriginalUI(runtime);
 		}
+		const refs = this._ensureCachedRefs(runtime);
+		if (isInstAlive(refs.pause)) {
+			if (refs.pause.isVisible) refs.pause.isVisible = false;
+			if (refs.pause.opacity !== 0) refs.pause.opacity = 0;
+		}
 		this.roundTicksElapsed++;
 		this._tickClientRender(runtime, now);
 	}
@@ -1552,22 +1656,17 @@ class BasketRandomOnline {
 		const fallbackLayer = this.runtime.layout?.getLayer(0) || null;
 		const coords = this._nameTagCoords;
 		const emoteCoords = this._emoteCoords;
-		const highlightQuads = this._highlightQuads;
-		const isControlling = !this.isSpectator && this.mySide !== "spectator" && Array.isArray(this.yourCharIndices);
 
 		for (let i = 0; i < 4; i++) {
 			const bodyInst = isInstAlive(refs.parts[i]) ? refs.parts[i] : null;
 			const headInst = isInstAlive(refs.parts[4 + i]) ? refs.parts[4 + i] : bodyInst;
-			const armInst = isInstAlive(refs.parts[8 + i]) ? refs.parts[8 + i] : null;
 			const layer = bodyInst?.layer || headInst?.layer || fallbackLayer;
 			const c = coords[i];
 			const ec = emoteCoords[i];
-			const hqList = highlightQuads[i];
 
 			if (!bodyInst || !layer || typeof layer.layerToCssPx !== "function") {
 				c.valid = false;
 				ec.valid = false;
-				for (let p = 0; p < 3; p++) hqList[p].valid = false;
 				continue;
 			}
 
@@ -1594,57 +1693,6 @@ class BasketRandomOnline {
 			} else {
 				ec.valid = false;
 			}
-
-			if (isControlling && this.yourCharIndices.includes(i)) {
-				const partInsts = [bodyInst, headInst, armInst];
-				for (let p = 0; p < 3; p++) {
-					const pInst = partInsts[p];
-					const hq = hqList[p];
-					const pLayer = pInst?.layer || layer;
-					if (pInst && pLayer && typeof pInst.getBoundingQuad === "function" && typeof pLayer.layerToCssPx === "function") {
-						const q = pInst.getBoundingQuad();
-						let p1x = q.p1.x, p1y = q.p1.y;
-						let p2x = q.p2.x, p2y = q.p2.y;
-						let p3x = q.p3.x, p3y = q.p3.y;
-						let p4x = q.p4.x, p4y = q.p4.y;
-						if (p === 0) {
-							// Hug the 12px pixel body tightly inside the 14px sprite canvas
-							const dxTop = p2x - p1x, dyTop = p2y - p1y;
-							p1x += dxTop * 0.08;
-							p1y += dyTop * 0.08;
-							p2x -= dxTop * 0.08;
-							p2y -= dyTop * 0.08;
-							const dxBot = p3x - p4x, dyBot = p3y - p4y;
-							p4x += dxBot * 0.08;
-							p4y += dyBot * 0.08;
-							p3x -= dxBot * 0.08;
-							p3y -= dyBot * 0.08;
-						}
-						const [x0, y0] = pLayer.layerToCssPx(p1x, p1y);
-						const [x1, y1] = pLayer.layerToCssPx(p2x, p2y);
-						const [x2, y2] = pLayer.layerToCssPx(p3x, p3y);
-						const [x3, y3] = pLayer.layerToCssPx(p4x, p4y);
-						if (
-							Number.isFinite(x0) && Number.isFinite(y0) &&
-							Number.isFinite(x1) && Number.isFinite(y1) &&
-							Number.isFinite(x2) && Number.isFinite(y2) &&
-							Number.isFinite(x3) && Number.isFinite(y3)
-						) {
-							hq.x0 = x0; hq.y0 = y0;
-							hq.x1 = x1; hq.y1 = y1;
-							hq.x2 = x2; hq.y2 = y2;
-							hq.x3 = x3; hq.y3 = y3;
-							hq.valid = true;
-						} else {
-							hq.valid = false;
-						}
-					} else {
-						hq.valid = false;
-					}
-				}
-			} else {
-				for (let p = 0; p < 3; p++) hqList[p].valid = false;
-			}
 		}
 
 		const now = performance.now();
@@ -1655,7 +1703,6 @@ class BasketRandomOnline {
 		}
 
 		const payload = this._nameTagPayload;
-		payload.highlightQuads = highlightQuads;
 		payload.charNames = this.charNames;
 		payload.yourCharIndices = this.yourCharIndices;
 		payload.mySide = this.mySide;
@@ -1766,6 +1813,10 @@ class BasketRandomOnline {
 
 	_applyServerSnapshot(runtime, s0, s1, alpha, extrapTicks) {
 		const refs = this._ensureCachedRefs(runtime);
+		if (isInstAlive(refs.pause)) {
+			if (refs.pause.isVisible) refs.pause.isVisible = false;
+			if (refs.pause.opacity !== 0) refs.pause.opacity = 0;
+		}
 		const parts = refs.parts;
 
 		for (let i = 0; i < 12; i++) {
@@ -1908,6 +1959,7 @@ class BasketRandomOnline {
 
 	_onMatchOver(msg) {
 		this.phase = "gameover";
+		this._updateControlledGlowSets();
 		this.localAway = false;
 		this.remoteAway = false;
 		this.localRematchReady = false;
@@ -1981,6 +2033,7 @@ class BasketRandomOnline {
 		const pauses = runtime.objects.pause?.getAllInstances() || [];
 		for (let i = 0; i < pauses.length; i++) {
 			pauses[i].isVisible = false;
+			pauses[i].opacity = 0;
 			pauses[i].x = -9999;
 			pauses[i].y = -9999;
 		}

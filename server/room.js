@@ -34,6 +34,7 @@ const COURT_WEIGHTS = { 0: 2, 1: 1, 2: 1, 3: 1 };
 
 const DEFAULT_SETTINGS = {
 	winScore: 5,
+	halftimeSwap: false,
 	chars: [-1, 0, 1, 2],
 	arms: [0, 1, 2],
 	courts: [0, 1, 2, 3],
@@ -43,6 +44,7 @@ const DEFAULT_SETTINGS = {
 
 const RANKED_SETTINGS = {
 	winScore: 10,
+	halftimeSwap: true,
 	chars: [-1, 0, 1, 2],
 	arms: [0, 1, 2],
 	courts: [0, 1, 2, 3],
@@ -78,6 +80,7 @@ function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
 
 	return {
 		winScore,
+		halftimeSwap: src.halftimeSwap !== undefined ? Boolean(src.halftimeSwap) : Boolean(prev.halftimeSwap),
 		chars: src.chars !== undefined ? sanitizeArrayPool(src.chars, VALID_CHARS, prev.chars) : [...prev.chars],
 		arms: src.arms !== undefined ? sanitizeArrayPool(src.arms, VALID_ARMS, prev.arms) : [...prev.arms],
 		courts: src.courts !== undefined ? sanitizeArrayPool(src.courts, VALID_COURTS, prev.courts) : [...prev.courts],
@@ -146,6 +149,8 @@ class GameRoom {
 		this.redOrderFlipped = false;
 		this.blueOrderFlipped = false;
 		this.pendingFlipSide = null;
+		this.halftimeSwapped = false;
+		this.pendingHalftimeSwap = false;
 
 		this.pendingRequests = new Map(); // requestId -> { ws, meta, clientCtx, timer }
 
@@ -347,6 +352,7 @@ class GameRoom {
 		const isCustomized =
 			!this.ranked &&
 			(s.winScore !== 5 ||
+				Boolean(s.halftimeSwap) ||
 				s.chars.length !== 4 ||
 				s.arms.length !== 3 ||
 				s.courts.length !== 4 ||
@@ -1091,6 +1097,8 @@ class GameRoom {
 		this._destroyHeadless();
 		this.phase = "room";
 		this.pendingFlipSide = null;
+		this.halftimeSwapped = false;
+		this.pendingHalftimeSwap = false;
 		for (const m of this.members.values()) {
 			m.ready = m.seat === "play" && m.ws === this.hostWs;
 			m.rematchReady = false;
@@ -1182,14 +1190,14 @@ class GameRoom {
 
 			if (isRematch) {
 				this.swapTeams = !this.swapTeams;
-			} else if (format === "1v1") {
-				this.swapTeams = crypto.randomInt(0, 2) === 1;
 			} else {
-				this.swapTeams = false;
+				this.swapTeams = crypto.randomInt(0, 2) === 1;
 			}
 			this.redOrderFlipped = crypto.randomInt(0, 2) === 1;
 			this.blueOrderFlipped = crypto.randomInt(0, 2) === 1;
 			this.pendingFlipSide = null;
+			this.halftimeSwapped = false;
+			this.pendingHalftimeSwap = false;
 
 			this.phase = "playing";
 			for (const m of this.members.values()) {
@@ -1235,24 +1243,48 @@ class GameRoom {
 		this.currentSeed = seed;
 		this.currentRoundConfig = roundConfig;
 
+		let halftimeSwitch = false;
 		if (resetScores) {
 			this.prevP1Score = 0;
 			this.prevP2Score = 0;
 			this.pendingFlipSide = null;
-		} else if (this.pendingFlipSide) {
-			if (this.pendingFlipSide === "left") {
-				if (this.swapTeams) this.blueOrderFlipped = !this.blueOrderFlipped;
-				else this.redOrderFlipped = !this.redOrderFlipped;
-			} else if (this.pendingFlipSide === "right") {
-				if (this.swapTeams) this.redOrderFlipped = !this.redOrderFlipped;
-				else this.blueOrderFlipped = !this.blueOrderFlipped;
+		} else {
+			if (this.pendingHalftimeSwap) {
+				halftimeSwitch = true;
+				this.halftimeSwapped = true;
+				this.pendingHalftimeSwap = false;
+				this.swapTeams = !this.swapTeams;
+				const tmp = this.prevP1Score;
+				this.prevP1Score = this.prevP2Score;
+				this.prevP2Score = tmp;
+				if (this.pendingFlipSide === "left") this.pendingFlipSide = "right";
+				else if (this.pendingFlipSide === "right") this.pendingFlipSide = "left";
 			}
-			this.pendingFlipSide = null;
+			if (this.pendingFlipSide) {
+				if (this.pendingFlipSide === "left") {
+					if (this.swapTeams) this.blueOrderFlipped = !this.blueOrderFlipped;
+					else this.redOrderFlipped = !this.redOrderFlipped;
+				} else if (this.pendingFlipSide === "right") {
+					if (this.swapTeams) this.redOrderFlipped = !this.redOrderFlipped;
+					else this.blueOrderFlipped = !this.blueOrderFlipped;
+				}
+				this.pendingFlipSide = null;
+			}
 		}
 
-		this.headlessGame.startRound(this.roundId, seed, resetScores, roundConfig);
-		const scores = resetScores ? { p1Score: 0, p2Score: 0 } : { p1Score: this.prevP1Score, p2Score: this.prevP2Score };
 		const sides = this._getSidesMap();
+		const scores = resetScores ? { p1Score: 0, p2Score: 0 } : { p1Score: this.prevP1Score, p2Score: this.prevP2Score };
+		const whoToPlayerId = {
+			0: sides.rightFrontM?.id || "right",
+			2: sides.rightBackM?.id || sides.rightFrontM?.id || "right",
+			3: sides.leftFrontM?.id || "left",
+			4: sides.leftBackM?.id || sides.leftFrontM?.id || "left"
+		};
+		this.headlessGame.startRound(this.roundId, seed, resetScores, roundConfig, {
+			p1Score: scores.p1Score,
+			p2Score: scores.p2Score,
+			whoToPlayerId
+		});
 		const s = this.getEffectiveSettings();
 		const format = this.getMatchFormat() || "1v1";
 		const leftRttMs = sides.leftTeam.reduce((mx, m) => Math.max(mx, m.meta?.rttMs || 0), 0);
@@ -1285,6 +1317,7 @@ class GameRoom {
 				leftRttMs,
 				rightRttMs,
 				roundConfig,
+				halftimeSwitch,
 				yourSeat: member.seat,
 				yourSide,
 				yourCharIndices: charIndices
@@ -1322,6 +1355,18 @@ class GameRoom {
 							this.pendingFlipSide = scorer === 1 ? "left" : "right";
 							this.prevP1Score = scores.p1Score;
 							this.prevP2Score = scores.p2Score;
+							const effectiveSettings = this.getEffectiveSettings();
+							const halfScore = Math.ceil(winScore / 2);
+							const reachedWinNow = scores.p1Score >= winScore || scores.p2Score >= winScore;
+							if (
+								effectiveSettings.halftimeSwap &&
+								winScore >= 2 &&
+								!this.halftimeSwapped &&
+								!reachedWinNow &&
+								Math.max(scores.p1Score, scores.p2Score) >= halfScore
+							) {
+								this.pendingHalftimeSwap = true;
+							}
 							this._broadcastJson({
 								type: "goal-scored",
 								scorer,
@@ -1344,12 +1389,36 @@ class GameRoom {
 								const winnerName = winnerSide === "left" ? sides.leftName : sides.rightName;
 								const format = this.getMatchFormat() || "1v1";
 
-								const rawStats = format === "1v1" ? this.headlessGame.getMatchStats?.() : null;
+								const rawStats = this.headlessGame.getMatchStats?.();
+								const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, turnovers: 0 };
+								const getPStat = (member) => {
+									const base = (member && rawStats?.players?.[member.id]) || emptyStat;
+									return { ...base, ps: computePerformanceScore(base) };
+								};
+								const playersStats = [
+									...sides.leftTeam.map((m) => ({
+										id: m.id,
+										name: m.meta?.name || "Left",
+										side: "left",
+										countryCode: m.meta?.countryCode || "",
+										...getPStat(m)
+									})),
+									...sides.rightTeam.map((m) => ({
+										id: m.id,
+										name: m.meta?.name || "Right",
+										side: "right",
+										countryCode: m.meta?.countryCode || "",
+										...getPStat(m)
+									}))
+								];
 								const statsSummary = rawStats
-									? {
-										left: { ...rawStats.left, ps: computePerformanceScore(rawStats.left) },
-										right: { ...rawStats.right, ps: computePerformanceScore(rawStats.right) }
-									}
+									? (format === "1v1"
+										? {
+											left: getPStat(sides.leftFrontM),
+											right: getPStat(sides.rightFrontM),
+											players: playersStats
+										}
+										: { players: playersStats })
 									: null;
 
 								let eloResult = null;

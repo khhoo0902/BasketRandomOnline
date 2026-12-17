@@ -363,12 +363,12 @@ window.addEventListener("keydown", function(e) {
 
 						<div class="teams-grid">
 							<div class="team-column team-col-red">
-								<div class="team-col-header">Red Team (Left)</div>
+								<div class="team-col-header">Team 1</div>
 								<div id="seat-redFront" class="player-slot-card seat-red"></div>
 								<div id="seat-redBack" class="player-slot-card seat-red"></div>
 							</div>
 							<div class="team-column team-col-blue">
-								<div class="team-col-header">Blue Team (Right)</div>
+								<div class="team-col-header">Team 2</div>
 								<div id="seat-blueFront" class="player-slot-card seat-blue"></div>
 								<div id="seat-blueBack" class="player-slot-card seat-blue"></div>
 							</div>
@@ -405,6 +405,11 @@ window.addEventListener("keydown", function(e) {
 								<button type="button" class="chip-btn score-preset" data-score="10">10</button>
 							</div>
 						</div>
+					</div>
+
+					<div class="setting-row">
+						<span class="setting-label">Halftime Switch</span>
+						<button type="button" id="halftime-swap-btn" class="chip-btn" aria-pressed="false">Off</button>
 					</div>
 
 					<div class="setting-row">
@@ -492,6 +497,13 @@ window.addEventListener("keydown", function(e) {
 	<button type="button" class="emote-btn" data-emoji="😱" aria-label="Shocked"></button>
 	<button type="button" class="emote-btn" data-emoji="😭" aria-label="Cry"></button>
 	<button type="button" class="emote-btn" data-emoji="😎" aria-label="Cool"></button>
+</div>
+
+<!-- HALFTIME SIDE SWITCH BANNER -->
+<div id="halftime-banner" class="halftime-banner" role="status" aria-live="assertive" hidden>
+	<div class="halftime-badge">HALF TIME</div>
+	<div class="halftime-title">Sides Switched!</div>
+	<div id="halftime-sub" class="halftime-sub"></div>
 </div>
 
 <!-- FLOATING NAME TAGS UNDER CHARACTERS + EMOJIS ABOVE HEADS -->
@@ -602,7 +614,7 @@ window.addEventListener("keydown", function(e) {
 		</div>
 
 		<div id="gameover-stats-wrap" class="match-stats-wrap" hidden>
-			<div class="match-stats-head">
+			<div id="gameover-stats-head" class="match-stats-head">
 				<span id="stats-left-name" class="stats-team-col is-left">Left</span>
 				<span class="stats-label-col">1v1 Match Stats</span>
 				<span id="stats-right-name" class="stats-team-col is-right">Right</span>

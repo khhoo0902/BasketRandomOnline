@@ -272,6 +272,7 @@ const settingsLockNote = document.getElementById("settings-lock-note");
 const winscoreDec = document.getElementById("winscore-dec");
 const winscoreInc = document.getElementById("winscore-inc");
 const winscoreValue = document.getElementById("winscore-value");
+const halftimeSwapBtn = document.getElementById("halftime-swap-btn");
 const scorePresetBtns = Array.from(document.querySelectorAll(".score-preset"));
 const chipGroups = {
 	chars: document.getElementById("chips-chars"),
@@ -300,6 +301,9 @@ const leaveMatchBtn = document.getElementById("leave-match-btn");
 const emoteBar = document.getElementById("emote-bar");
 
 const playerNameLayer = document.getElementById("player-name-layer");
+const halftimeBanner = document.getElementById("halftime-banner");
+const halftimeSub = document.getElementById("halftime-sub");
+let halftimeBannerTimer = null;
 const nameTagEls = [
 	document.getElementById("tag-p1"),
 	document.getElementById("tag-p2"),
@@ -368,6 +372,7 @@ const gameoverEloTransition = document.getElementById("gameover-elo-transition")
 const gameoverEloDelta = document.getElementById("gameover-elo-delta");
 const gameoverEloTier = document.getElementById("gameover-elo-tier");
 const gameoverStatsWrap = document.getElementById("gameover-stats-wrap");
+const gameoverStatsHead = document.getElementById("gameover-stats-head");
 const statsLeftName = document.getElementById("stats-left-name");
 const statsRightName = document.getElementById("stats-right-name");
 const gameoverStatsRows = document.getElementById("gameover-stats-rows");
@@ -1135,6 +1140,19 @@ function renderRoomSettings(settings, isHost, ranked) {
 	winscoreValue.textContent = String(s.winScore || 5);
 	winscoreDec.disabled = !canEdit || s.winScore <= 1;
 	winscoreInc.disabled = !canEdit || s.winScore >= 20;
+	if (halftimeSwapBtn) {
+		const htOn = ranked ? true : Boolean(s.halftimeSwap);
+		halftimeSwapBtn.classList.toggle("is-active", htOn);
+		halftimeSwapBtn.textContent = htOn ? "On" : "Off";
+		halftimeSwapBtn.setAttribute("aria-pressed", htOn ? "true" : "false");
+		halftimeSwapBtn.disabled = !canEdit;
+		halftimeSwapBtn.onclick = canEdit
+			? () => {
+				brOnline.playUiSound("toggle");
+				brOnline.updateSettings({ ...brOnline.roomSettings, halftimeSwap: !s.halftimeSwap });
+			}
+			: null;
+	}
 	settingsLockNote.textContent = ranked
 		? "Locked for Ranked 1v1"
 		: (isHost ? "Host controls" : "Host sets rules");
@@ -1276,7 +1294,7 @@ function renderSeatCard(seatKey, player, state) {
 		const joinBtn = document.createElement("button");
 		joinBtn.type = "button";
 		joinBtn.className = "seat-empty-btn";
-		joinBtn.setAttribute("aria-label", isRed ? "Join Red Team" : "Join Blue Team");
+		joinBtn.setAttribute("aria-label", isRed ? "Join Team 1" : "Join Team 2");
 		joinBtn.disabled = Boolean(ranked && !brOnline.user);
 		if (joinBtn.disabled) {
 			joinBtn.title = "Guests cannot play Ranked matches";
@@ -1378,7 +1396,7 @@ function updateRoomScreen(state) {
 		startMatchBtn.disabled = !state.canStart || brOnline.startingMatch;
 		startMatchBtn.textContent = brOnline.startingMatch ? "Starting..." : "Start Match";
 		if (!state.format) {
-			roomStatus.textContent = "Need at least 1 player on Red and Blue.";
+			roomStatus.textContent = "Need at least 1 player on Team 1 and Team 2.";
 		} else if (ranked && state.format !== "1v1") {
 			roomStatus.textContent = "Ranked matches are 1v1 only.";
 		} else if (unreadyPlayer) {
@@ -2184,9 +2202,10 @@ const uiBridge = {
 			gameoverEloCard.hidden = true;
 		}
 
-		// 1v1 Stats Summary table (both Ranked & No-Grade)
+		// Stats Summary (1v1 head-to-head OR 1v2 / 2v2 multi-player box score)
 		if (format === "1v1" && stats && stats.left && stats.right) {
 			gameoverStatsWrap.hidden = false;
+			if (gameoverStatsHead) gameoverStatsHead.hidden = false;
 			statsLeftName.textContent = leftName;
 			statsRightName.textContent = rightName;
 			gameoverStatsRows.textContent = "";
@@ -2220,6 +2239,79 @@ const uiBridge = {
 			rPs.textContent = String(stats.right.ps ?? 0);
 			psRow.append(lPs, psLbl, rPs);
 			gameoverStatsRows.appendChild(psRow);
+		} else if (Array.isArray(stats?.players) && stats.players.length > 0) {
+			gameoverStatsWrap.hidden = false;
+			if (gameoverStatsHead) gameoverStatsHead.hidden = true;
+			gameoverStatsRows.textContent = "";
+
+			const boxWrap = document.createElement("div");
+			boxWrap.className = "boxscore-wrap";
+			const maxPs = stats.players.reduce((m, p) => Math.max(m, Number(p.ps) || 0), 0);
+			const myId = brOnline.myId;
+
+			const renderTeamGroup = (teamSide, teamLabel, teamScore) => {
+				const list = stats.players.filter((p) => p.side === teamSide);
+				if (list.length === 0) return;
+				const sec = document.createElement("div");
+				sec.className = "boxscore-team";
+
+				const head = document.createElement("div");
+				head.className = `boxscore-team-head is-${teamSide}`;
+				const tName = document.createElement("span");
+				tName.textContent = teamLabel;
+				const tScore = document.createElement("span");
+				tScore.textContent = String(teamScore | 0);
+				head.append(tName, tScore);
+				sec.appendChild(head);
+
+				const colHead = document.createElement("div");
+				colHead.className = "boxscore-grid is-head";
+				for (const h of ["Player", "LG", "SG", "AST", "STL", "REB", "TO", "PS"]) {
+					const s = document.createElement("span");
+					s.className = h === "Player" ? "" : "boxscore-num";
+					s.textContent = h;
+					colHead.appendChild(s);
+				}
+				sec.appendChild(colHead);
+
+				for (const p of list) {
+					const row = document.createElement("div");
+					row.className = `boxscore-grid is-row${p.id === myId ? " is-me" : ""}`;
+
+					const pCell = document.createElement("div");
+					pCell.className = "boxscore-player";
+					if (p.countryCode) pCell.appendChild(createFlagNode(p.countryCode));
+					const nSpan = document.createElement("span");
+					nSpan.className = "boxscore-player-name";
+					nSpan.textContent = p.name || "Player";
+					pCell.appendChild(nSpan);
+					if (maxPs > 0 && (Number(p.ps) || 0) === maxPs) {
+						const mvp = document.createElement("span");
+						mvp.className = "boxscore-mvp";
+						mvp.textContent = "MVP";
+						pCell.appendChild(mvp);
+					}
+					row.appendChild(pCell);
+
+					for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.rebounds, p.turnovers]) {
+						const c = document.createElement("span");
+						c.className = "boxscore-num";
+						c.textContent = String(val | 0);
+						row.appendChild(c);
+					}
+					const psCell = document.createElement("span");
+					psCell.className = "boxscore-ps";
+					psCell.textContent = String(p.ps ?? 0);
+					row.appendChild(psCell);
+
+					sec.appendChild(row);
+				}
+				boxWrap.appendChild(sec);
+			};
+
+			renderTeamGroup("left", `${leftName} (Left)`, p2Score);
+			renderTeamGroup("right", `${rightName} (Right)`, p1Score);
+			gameoverStatsRows.appendChild(boxWrap);
 		} else {
 			gameoverStatsWrap.hidden = true;
 		}
@@ -2243,6 +2335,36 @@ const uiBridge = {
 			if (!gameoverDialog.open) gameoverDialog.showModal();
 			rematchBtn.focus();
 		}
+	},
+	showHalftimeNotice({ side, isSpectator, leftName, rightName }) {
+		if (!halftimeBanner || !halftimeSub) return;
+		if (halftimeBannerTimer) {
+			clearTimeout(halftimeBannerTimer);
+			halftimeBannerTimer = null;
+		}
+		halftimeBanner.classList.remove("is-left", "is-right", "is-spectator");
+		if (isSpectator || side === "spectator") {
+			halftimeBanner.classList.add("is-spectator");
+			halftimeSub.textContent = `${leftName || "Left"} (Left) ↔ ${rightName || "Right"} (Right)`;
+		} else if (side === "left") {
+			halftimeBanner.classList.add("is-left");
+			halftimeSub.textContent = "You are now on Left Team (Red)";
+		} else {
+			halftimeBanner.classList.add("is-right");
+			halftimeSub.textContent = "You are now on Right Team (Blue)";
+		}
+		halftimeBanner.hidden = false;
+		halftimeBannerTimer = setTimeout(() => {
+			halftimeBanner.hidden = true;
+			halftimeBannerTimer = null;
+		}, 2800);
+	},
+	hideHalftimeNotice() {
+		if (halftimeBannerTimer) {
+			clearTimeout(halftimeBannerTimer);
+			halftimeBannerTimer = null;
+		}
+		if (halftimeBanner) halftimeBanner.hidden = true;
 	},
 	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false) {
 		if (isSpectator) {

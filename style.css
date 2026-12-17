@@ -1669,12 +1669,9 @@ progress.tier-progress::-moz-progress-bar {
 	border-radius: 6px;
 }
 
-.team-col-red .team-col-header {
-	color: #dc2626;
-}
-
+.team-col-red .team-col-header,
 .team-col-blue .team-col-header {
-	color: #2563eb;
+	color: var(--text-muted);
 }
 
 .mode-toggle {
@@ -2659,4 +2656,182 @@ dialog[open]:has(.modal-wide) {
 	#page-play > .list-card {
 		grid-column: 1 / -1;
 	}
+}
+
+/* =========================================================
+   HALFTIME SIDE SWITCH BANNER
+   ========================================================= */
+.halftime-banner {
+	position: fixed;
+	top: 4.4rem;
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 65;
+	pointer-events: none;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.2rem;
+	padding: 0.65rem 1.25rem;
+	border-radius: 14px;
+	background: rgba(15, 23, 42, 0.92);
+	border: 1.5px solid rgba(255, 255, 255, 0.22);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+	color: #ffffff;
+	text-align: center;
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	animation: halftimePop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.halftime-banner[hidden] {
+	display: none;
+}
+
+.halftime-banner.is-left {
+	border-color: rgba(206, 32, 56, 0.85);
+}
+
+.halftime-banner.is-right {
+	border-color: rgba(0, 141, 240, 0.85);
+}
+
+.halftime-badge {
+	font-size: 0.68rem;
+	font-weight: 800;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: #fbbf24;
+}
+
+.halftime-title {
+	font-size: 1.05rem;
+	font-weight: 800;
+	line-height: 1.15;
+}
+
+.halftime-sub {
+	font-size: 0.78rem;
+	font-weight: 600;
+	color: rgba(241, 245, 249, 0.9);
+}
+
+@keyframes halftimePop {
+	from {
+		opacity: 0;
+		transform: translateX(-50%) translateY(-10px) scale(0.92);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(-50%) translateY(0) scale(1);
+	}
+}
+
+/* =========================================================
+   MULTI-PLAYER BOX SCORE (1v2 / 2v2)
+   ========================================================= */
+.boxscore-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 0.65rem;
+	width: 100%;
+	overflow-x: auto;
+}
+
+.boxscore-team {
+	display: flex;
+	flex-direction: column;
+	gap: 0.28rem;
+}
+
+.boxscore-team-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 0.76rem;
+	font-weight: 800;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	padding: 0.2rem 0.35rem;
+	border-radius: 6px;
+}
+
+.boxscore-team-head.is-left {
+	color: #ce2038;
+	background: rgba(206, 32, 56, 0.1);
+}
+
+.boxscore-team-head.is-right {
+	color: #008df0;
+	background: rgba(0, 141, 240, 0.1);
+}
+
+.boxscore-grid {
+	display: grid;
+	grid-template-columns: minmax(90px, 1.8fr) repeat(7, minmax(26px, 0.65fr));
+	align-items: center;
+	gap: 0.25rem;
+	font-size: 0.75rem;
+	padding: 0.26rem 0.35rem;
+	border-radius: 8px;
+}
+
+.boxscore-grid.is-head {
+	font-size: 0.67rem;
+	font-weight: 700;
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	padding-bottom: 0.15rem;
+}
+
+.boxscore-grid.is-row {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	font-weight: 600;
+}
+
+.boxscore-grid.is-row.is-me {
+	border-color: var(--accent);
+	background: var(--accent-soft, rgba(249, 115, 22, 0.08));
+}
+
+.boxscore-player {
+	display: flex;
+	align-items: center;
+	gap: 0.3rem;
+	min-width: 0;
+	font-weight: 700;
+}
+
+.boxscore-player-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.boxscore-mvp {
+	font-size: 0.6rem;
+	font-weight: 800;
+	padding: 0.08rem 0.32rem;
+	border-radius: 999px;
+	background: rgba(251, 191, 36, 0.22);
+	color: #b45309;
+	flex-shrink: 0;
+}
+
+[data-theme="dark"] .boxscore-mvp {
+	color: #fbbf24;
+}
+
+.boxscore-num {
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+
+.boxscore-ps {
+	text-align: center;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+	color: var(--accent);
 }

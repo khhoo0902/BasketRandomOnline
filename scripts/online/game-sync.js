@@ -540,6 +540,7 @@ class BasketRandomOnline {
 		const tmpQuad = new C3.Quad();
 		const INNER_OFFSETS = [[-0.95, 0], [0.95, 0], [0, -0.95], [0, 0.95]];
 		const OUTER_OFFSETS = [[-1.35, -1.35], [1.35, -1.35], [1.35, 1.35], [-1.35, 1.35]];
+		const ARM_OFFSETS = [[-1.05, 0], [1.05, 0], [0, -1.05], [0, 1.05]];
 
 		proto._DrawStandard = function (wi, renderer) {
 			const online = self.__BROnline;
@@ -552,17 +553,20 @@ class BasketRandomOnline {
 				const c = wi.GetUnpremultipliedColor();
 				const r = c.getR();
 				const b = c.getB();
-				renderer.SetNamedBlendMode("additive");
 				if (r > b + 0.1) {
-					renderer.SetColorRgba(0.86, 0.24, 0.24, 1);
+					renderer.SetNamedBlendMode("additive");
+					renderer.SetColorRgba(0.857, 0.0, 0.0, 1);
+					renderer.Quad4(quad, tex);
+					renderer.SetBlendMode(wi.GetBlendMode());
+					renderer.SetColor(wi.GetPremultipliedColor());
 				} else if (b > r + 0.1) {
-					renderer.SetColorRgba(0.24, 0.52, 0.88, 1);
-				} else {
-					renderer.SetColorRgba(0.28, 0.28, 0.28, 1);
+					renderer.SetNamedBlendMode("additive");
+					renderer.SetColorRgba(0.0, 0.136, 0.582, 1);
+					renderer.Quad4(quad, tex);
+					renderer.Quad4(quad, tex);
+					renderer.SetBlendMode(wi.GetBlendMode());
+					renderer.SetColor(wi.GetPremultipliedColor());
 				}
-				renderer.Quad4(quad, tex);
-				renderer.SetBlendMode(wi.GetBlendMode());
-				renderer.SetColor(wi.GetPremultipliedColor());
 				return;
 			}
 
@@ -598,15 +602,14 @@ class BasketRandomOnline {
 				renderer.Quad4(tmpQuad, tex);
 			};
 
-			const aOut = 0.58 * intensity;
-			const aIn = 0.95 * intensity;
-
 			if (isSkin) {
-				// 1. High-contrast pixel-fitted golden outer aura behind head/body
+				// 1. Soft pixel-fitted golden outer aura behind skin sprite
+				const aOut = 0.28 * intensity;
+				const aIn = 0.62 * intensity;
 				renderer.SetAlphaBlend();
-				renderer.SetColorRgba(1.0 * aOut, 0.72 * aOut, 0.0, aOut);
+				renderer.SetColorRgba(1.0 * aOut, 0.86 * aOut, 0.10 * aOut, aOut);
 				for (let k = 0; k < 4; k++) drawOffset(OUTER_OFFSETS[k][0], OUTER_OFFSETS[k][1]);
-				renderer.SetColorRgba(1.0 * aIn, 0.86 * aIn, 0.02 * aIn, aIn);
+				renderer.SetColorRgba(1.0 * aIn, 0.85 * aIn, 0.12 * aIn, aIn);
 				for (let k = 0; k < 4; k++) drawOffset(INNER_OFFSETS[k][0], INNER_OFFSETS[k][1]);
 
 				// 2. Normal sprite
@@ -614,37 +617,24 @@ class BasketRandomOnline {
 				renderer.SetColor(wi.GetPremultipliedColor());
 				renderer.Quad4(quad, tex);
 
-				// 3. Warm yellow-gold glow on the skin itself
+				// 3. Subtle warm yellow glow on the skin itself
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.45 * intensity, 0.36 * intensity, 0.02 * intensity, 1);
+				renderer.SetColorRgba(0.28 * intensity, 0.24 * intensity, 0.02 * intensity, 1);
 				renderer.Quad4(quad, tex);
 			} else {
-				// 1. Matching golden outer aura behind arm (color-fill avoids black border smudge)
-				renderer.SetColorFillMode();
-				renderer.SetAlphaBlend();
-				const drawColorOffset = (ox, oy) => {
-					tmpQuad.set(
-						quad._tlx + ox, quad._tly + oy,
-						quad._trx + ox, quad._try + oy,
-						quad._brx + ox, quad._bry + oy,
-						quad._blx + ox, quad._bly + oy
-					);
-					renderer.Quad(tmpQuad);
-				};
-				renderer.SetColorRgba(1.0 * aOut, 0.72 * aOut, 0.0, aOut);
-				for (let k = 0; k < 4; k++) drawColorOffset(OUTER_OFFSETS[k][0], OUTER_OFFSETS[k][1]);
-				renderer.SetColorRgba(1.0 * aIn, 0.86 * aIn, 0.02 * aIn, aIn);
-				for (let k = 0; k < 4; k++) drawColorOffset(INNER_OFFSETS[k][0], INNER_OFFSETS[k][1]);
-				renderer.SetTextureFillMode();
+				// Arm has a 1px black border: additive aura keeps black pixels at 0 (no dark smudge)
+				renderer.SetNamedBlendMode("additive");
+				renderer.SetColorRgba(0.30 * intensity, 0.25 * intensity, 0.02 * intensity, 1);
+				for (let k = 0; k < 4; k++) drawOffset(ARM_OFFSETS[k][0], ARM_OFFSETS[k][1]);
 
 				// 2. Normal arm
 				renderer.SetBlendMode(wi.GetBlendMode());
 				renderer.SetColor(wi.GetPremultipliedColor());
 				renderer.Quad4(quad, tex);
 
-				// 3. Warm yellow-gold sheen on arm skin
+				// 3. Subtle warm yellow sheen on arm skin
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.45 * intensity, 0.36 * intensity, 0.02 * intensity, 1);
+				renderer.SetColorRgba(0.26 * intensity, 0.22 * intensity, 0.02 * intensity, 1);
 				renderer.Quad4(quad, tex);
 			}
 
@@ -1065,6 +1055,7 @@ class BasketRandomOnline {
 		this.activeEmotes.fill(null);
 		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
+		this.ui?.hideHalftimeNotice?.();
 		this._applyLobbyPause();
 	}
 
@@ -1397,6 +1388,7 @@ class BasketRandomOnline {
 				this.phase = "room";
 				this.ui?.setTabPause?.(false);
 				this.ui?.hideNameTags?.();
+				this.ui?.hideHalftimeNotice?.();
 				this._applyLobbyPause();
 				this.ui?.enterRoom?.(this.getRoomState());
 				this.ui?.showToast?.(reason || "Opponent left the room.", "info");
@@ -1554,6 +1546,7 @@ class BasketRandomOnline {
 				this.phase = "lobby";
 				this.ui?.setTabPause?.(false);
 				this.ui?.hideNameTags?.();
+				this.ui?.hideHalftimeNotice?.();
 				this._applyLobbyPause();
 				this.ui?.onDisconnected?.(msg.reason || "Host closed the room.");
 			}
@@ -1565,6 +1558,7 @@ class BasketRandomOnline {
 		this.phase = "room";
 		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
+		this.ui?.hideHalftimeNotice?.();
 		this._applyLobbyPause();
 		this.ui?.enterRoom?.(this.getRoomState());
 	}
@@ -1654,6 +1648,16 @@ class BasketRandomOnline {
 			fps: this.currentFps
 		});
 		this._triggerSeededLayoutRestart(this.pendingSeed);
+
+		if (msg.halftimeSwitch) {
+			this.playUiSound("matchStart");
+			this.ui?.showHalftimeNotice?.({
+				side: this.mySide,
+				isSpectator: this.isSpectator,
+				leftName: this.leftName,
+				rightName: this.rightName
+			});
+		}
 
 		if (this.localAway && !this.isSpectator && this.peer.connected) {
 			this.peer.sendReliable("player-away", { away: true });
@@ -2074,11 +2078,11 @@ class BasketRandomOnline {
 			const isLeftTag = bg.instVars?.which === 0;
 			try {
 				if (this.isSpectator || this.mySide === "spectator") {
-					bg.colorRgb = isLeftTag ? [1, 0.56, 0.56] : [0.56, 0.80, 1];
+					bg.colorRgb = isLeftTag ? [1.0, 0.287, 0.506] : [0.0, 1.0, 1.0];
 				} else {
 					const isMyTag = (isLeftTag && this.mySide === "left") || (!isLeftTag && this.mySide === "right");
 					if (isMyTag) {
-						bg.colorRgb = this.mySide === "left" ? [1, 0.56, 0.56] : [0.56, 0.80, 1];
+						bg.colorRgb = this.mySide === "left" ? [1.0, 0.287, 0.506] : [0.0, 1.0, 1.0];
 					} else {
 						bg.colorRgb = [1, 1, 1]; // keep opponent score tag grey
 					}
@@ -2115,6 +2119,7 @@ class BasketRandomOnline {
 		this._clearAllInputs();
 		this.ui?.setTabPause?.(false);
 		this.ui?.hideNameTags?.();
+		this.ui?.hideHalftimeNotice?.();
 		if (this.runtime) {
 			this.runtime.timeScale = 0;
 			this._syncScoreboardUI(this.runtime, msg.p1Score, msg.p2Score);

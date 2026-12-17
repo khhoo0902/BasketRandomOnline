@@ -335,8 +335,9 @@ class BasketRandomOnline {
 		// Emotes above character heads (indexed 0..3 matching parts 0..3)
 		this.activeEmotes = [null, null, null, null];
 
-		// Display FPS tracking (uncapped during playing)
+		// Display FPS tracking (capped at 120 FPS during playing)
 		this.lastStepMs = 0;
+		this.lastPlayRenderMs = 0;
 		this.fpsFrames = 0;
 		this.fpsLastMs = 0;
 		this.currentFps = 60;
@@ -393,9 +394,16 @@ class BasketRandomOnline {
 		};
 		this._nameTagCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
 		this._emoteCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
+		this._highlightQuads = Array.from({ length: 4 }, () =>
+			Array.from({ length: 3 }, () => ({
+				valid: false,
+				x0: 0, y0: 0, x1: 0, y1: 0, x2: 0, y2: 0, x3: 0, y3: 0
+			}))
+		);
 		this._nameTagPayload = {
 			coords: this._nameTagCoords,
 			emoteCoords: this._emoteCoords,
+			highlightQuads: this._highlightQuads,
 			charNames: this.charNames,
 			yourCharIndices: this.yourCharIndices,
 			mySide: "",
@@ -548,11 +556,15 @@ class BasketRandomOnline {
 
 	shouldSkipRafTick(timestamp) {
 		if (!this.runtime) return false;
-		// Uncap display FPS during active matches! Throttle only when idle in lobby/room.
+		const now = timestamp || performance.now();
+		// Enforce 120 FPS render ceiling during active matches for high-Hz fairness
 		if (this.phase === "playing" && !this.isTabPaused()) {
+			if (this.lastPlayRenderMs && now - this.lastPlayRenderMs < 7.68) {
+				return true;
+			}
+			this.lastPlayRenderMs = now;
 			return false;
 		}
-		const now = timestamp || performance.now();
 		if (!this.lastStepMs) {
 			this.lastStepMs = now;
 			return false;
@@ -996,6 +1008,8 @@ class BasketRandomOnline {
 		this.lastRenderTimeMs = 0;
 		this.lastArrivalMs = 0;
 		this.jitterMs = 2;
+		this.lastStepMs = 0;
+		this.lastPlayRenderMs = 0;
 		this.clientGroupsLockedForRound = -1;
 		this.localRoomReady = false;
 		this.remoteRoomReady = false;
@@ -1382,6 +1396,7 @@ class BasketRandomOnline {
 		this.lastArrivalMs = 0;
 		this.clientGroupsLockedForRound = -1;
 		this.lastStepMs = 0;
+		this.lastPlayRenderMs = 0;
 		this.appliedBallZMode = 5;
 		this.goalPlayedForRound = -1;
 		this.localRoomReady = false;
@@ -1537,19 +1552,27 @@ class BasketRandomOnline {
 		const fallbackLayer = this.runtime.layout?.getLayer(0) || null;
 		const coords = this._nameTagCoords;
 		const emoteCoords = this._emoteCoords;
+		const highlightQuads = this._highlightQuads;
+		const isControlling = !this.isSpectator && this.mySide !== "spectator" && Array.isArray(this.yourCharIndices);
+
 		for (let i = 0; i < 4; i++) {
 			const bodyInst = isInstAlive(refs.parts[i]) ? refs.parts[i] : null;
 			const headInst = isInstAlive(refs.parts[4 + i]) ? refs.parts[4 + i] : bodyInst;
+			const armInst = isInstAlive(refs.parts[8 + i]) ? refs.parts[8 + i] : null;
 			const layer = bodyInst?.layer || headInst?.layer || fallbackLayer;
 			const c = coords[i];
 			const ec = emoteCoords[i];
+			const hqList = highlightQuads[i];
+
 			if (!bodyInst || !layer || typeof layer.layerToCssPx !== "function") {
 				c.valid = false;
 				ec.valid = false;
+				for (let p = 0; p < 3; p++) hqList[p].valid = false;
 				continue;
 			}
-			const bb = bodyInst.getBoundingBox();
-			const [x, y] = layer.layerToCssPx((bb.left + bb.right) * 0.5, bb.bottom + 4);
+
+			// Pin name tag anchor directly underneath character's feet (body origin is 0.5, 1.0)
+			const [x, y] = layer.layerToCssPx(bodyInst.x, bodyInst.y + 4);
 			if (Number.isFinite(x) && Number.isFinite(y)) {
 				c.x = x;
 				c.y = y;
@@ -1571,6 +1594,57 @@ class BasketRandomOnline {
 			} else {
 				ec.valid = false;
 			}
+
+			if (isControlling && this.yourCharIndices.includes(i)) {
+				const partInsts = [bodyInst, headInst, armInst];
+				for (let p = 0; p < 3; p++) {
+					const pInst = partInsts[p];
+					const hq = hqList[p];
+					const pLayer = pInst?.layer || layer;
+					if (pInst && pLayer && typeof pInst.getBoundingQuad === "function" && typeof pLayer.layerToCssPx === "function") {
+						const q = pInst.getBoundingQuad();
+						let p1x = q.p1.x, p1y = q.p1.y;
+						let p2x = q.p2.x, p2y = q.p2.y;
+						let p3x = q.p3.x, p3y = q.p3.y;
+						let p4x = q.p4.x, p4y = q.p4.y;
+						if (p === 0) {
+							// Hug the 12px pixel body tightly inside the 14px sprite canvas
+							const dxTop = p2x - p1x, dyTop = p2y - p1y;
+							p1x += dxTop * 0.08;
+							p1y += dyTop * 0.08;
+							p2x -= dxTop * 0.08;
+							p2y -= dyTop * 0.08;
+							const dxBot = p3x - p4x, dyBot = p3y - p4y;
+							p4x += dxBot * 0.08;
+							p4y += dyBot * 0.08;
+							p3x -= dxBot * 0.08;
+							p3y -= dyBot * 0.08;
+						}
+						const [x0, y0] = pLayer.layerToCssPx(p1x, p1y);
+						const [x1, y1] = pLayer.layerToCssPx(p2x, p2y);
+						const [x2, y2] = pLayer.layerToCssPx(p3x, p3y);
+						const [x3, y3] = pLayer.layerToCssPx(p4x, p4y);
+						if (
+							Number.isFinite(x0) && Number.isFinite(y0) &&
+							Number.isFinite(x1) && Number.isFinite(y1) &&
+							Number.isFinite(x2) && Number.isFinite(y2) &&
+							Number.isFinite(x3) && Number.isFinite(y3)
+						) {
+							hq.x0 = x0; hq.y0 = y0;
+							hq.x1 = x1; hq.y1 = y1;
+							hq.x2 = x2; hq.y2 = y2;
+							hq.x3 = x3; hq.y3 = y3;
+							hq.valid = true;
+						} else {
+							hq.valid = false;
+						}
+					} else {
+						hq.valid = false;
+					}
+				}
+			} else {
+				for (let p = 0; p < 3; p++) hqList[p].valid = false;
+			}
 		}
 
 		const now = performance.now();
@@ -1581,6 +1655,7 @@ class BasketRandomOnline {
 		}
 
 		const payload = this._nameTagPayload;
+		payload.highlightQuads = highlightQuads;
 		payload.charNames = this.charNames;
 		payload.yourCharIndices = this.yourCharIndices;
 		payload.mySide = this.mySide;

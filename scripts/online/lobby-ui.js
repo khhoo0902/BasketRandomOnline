@@ -305,6 +305,12 @@ const hudFsBtn = document.getElementById("hud-fs-btn");
 const leaveMatchBtn = document.getElementById("leave-match-btn");
 const emoteBar = document.getElementById("emote-bar");
 
+const highlightCanvas = document.getElementById("char-highlight-canvas");
+const highlightCtx = highlightCanvas ? highlightCanvas.getContext("2d") : null;
+let hlCanvasW = 0;
+let hlCanvasH = 0;
+let hlCanvasDpr = 0;
+
 const playerNameLayer = document.getElementById("player-name-layer");
 const nameTagEls = [
 	document.getElementById("tag-p1"),
@@ -1286,54 +1292,54 @@ function updateRoomScreen(state) {
 
 	spectatorsCountBadge.textContent = `${spectators.length} / ${maxSpec}`;
 	roomSpectatorsList.textContent = "";
-	for (let i = 0; i < maxSpec; i++) {
-		const sp = spectators[i];
+	for (const sp of spectators) {
 		const card = document.createElement("div");
-		if (sp) {
-			card.className = "spectator-slot-card is-occupied is-clickable";
-			card.addEventListener("click", () => openMemberActionModal(sp));
+		card.className = "spectator-slot-card is-occupied is-clickable";
+		card.addEventListener("click", () => openMemberActionModal(sp));
 
-			const top = document.createElement("div");
-			top.className = "spectator-slot-top";
-			top.appendChild(createFlagNode(sp.countryCode));
-			const n = document.createElement("span");
-			n.className = "spectator-slot-name";
-			n.textContent = sp.id === state.myId ? `${sp.name} (You)` : sp.name;
-			top.appendChild(n);
-			if (sp.isHost) {
-				const hb = document.createElement("span");
-				hb.className = "slot-role-badge is-host spectator-host-badge";
-				hb.textContent = "Host";
-				top.appendChild(hb);
-			}
-
-			const sub = document.createElement("div");
-			sub.className = "spectator-slot-sub";
-			sub.appendChild(createSvgIcon(sp.device === "Mobile" ? "smartphone" : "desktop", 13));
-			const subTxt = document.createElement("span");
-			subTxt.className = "spectator-slot-tier";
-			subTxt.textContent = sp.tier && sp.tier !== "Guest" ? `${sp.tier} · ${sp.elo || 1000}` : "Guest";
-			const ping = document.createElement("span");
-			ping.className = "ping-chip";
-			ping.dataset.pingId = sp.id;
-			ping.textContent = `${sp.rttMs || 0} ms`;
-			sub.append(subTxt, ping);
-
-			card.append(top, sub);
-		} else {
-			card.className = "spectator-slot-card is-empty";
-			const btn = document.createElement("button");
-			btn.type = "button";
-			btn.className = "seat-empty-btn spectator-empty-btn";
-			btn.setAttribute("aria-label", "Move to Spectate");
-			btn.disabled = state.mySeat === "spectate";
-			btn.appendChild(createSvgIcon("add", 22));
-			btn.addEventListener("click", () => {
-				brOnline.playUiSound("click");
-				brOnline.setSeat("spectate");
-			});
-			card.appendChild(btn);
+		const top = document.createElement("div");
+		top.className = "spectator-slot-top";
+		top.appendChild(createFlagNode(sp.countryCode));
+		const n = document.createElement("span");
+		n.className = "spectator-slot-name";
+		n.textContent = sp.id === state.myId ? `${sp.name} (You)` : sp.name;
+		top.appendChild(n);
+		if (sp.isHost) {
+			const hb = document.createElement("span");
+			hb.className = "slot-role-badge is-host spectator-host-badge";
+			hb.textContent = "Host";
+			top.appendChild(hb);
 		}
+
+		const sub = document.createElement("div");
+		sub.className = "spectator-slot-sub";
+		sub.appendChild(createSvgIcon(sp.device === "Mobile" ? "smartphone" : "desktop", 13));
+		const subTxt = document.createElement("span");
+		subTxt.className = "spectator-slot-tier";
+		subTxt.textContent = sp.tier && sp.tier !== "Guest" ? `${sp.tier} · ${sp.elo || 1000}` : "Guest";
+		const ping = document.createElement("span");
+		ping.className = "ping-chip";
+		ping.dataset.pingId = sp.id;
+		ping.textContent = `${sp.rttMs || 0} ms`;
+		sub.append(subTxt, ping);
+
+		card.append(top, sub);
+		roomSpectatorsList.appendChild(card);
+	}
+	if (spectators.length < maxSpec) {
+		const card = document.createElement("div");
+		card.className = "spectator-slot-card is-empty";
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "seat-empty-btn spectator-empty-btn";
+		btn.setAttribute("aria-label", "Move to Spectate");
+		btn.disabled = state.mySeat === "spectate";
+		btn.appendChild(createSvgIcon("add", 22));
+		btn.addEventListener("click", () => {
+			brOnline.playUiSound("click");
+			brOnline.setSeat("spectate");
+		});
+		card.appendChild(btn);
 		roomSpectatorsList.appendChild(card);
 	}
 
@@ -1374,8 +1380,111 @@ function updateRoomScreen(state) {
 	}
 }
 
+function clearCharHighlights() {
+	if (!highlightCanvas) return;
+	if (!highlightCanvas.hidden) highlightCanvas.hidden = true;
+	if (highlightCtx && hlCanvasW > 0 && hlCanvasH > 0) {
+		highlightCtx.clearRect(0, 0, hlCanvasW, hlCanvasH);
+	}
+}
+
+function syncHighlightCanvasSize() {
+	if (!highlightCanvas || !highlightCtx) return;
+	const dpr = Math.min(window.devicePixelRatio || 1, 2);
+	const w = cachedVw || window.innerWidth;
+	const h = cachedVh || window.innerHeight;
+	if (w !== hlCanvasW || h !== hlCanvasH || dpr !== hlCanvasDpr) {
+		hlCanvasW = w;
+		hlCanvasH = h;
+		hlCanvasDpr = dpr;
+		highlightCanvas.width = Math.max(1, Math.round(w * dpr));
+		highlightCanvas.height = Math.max(1, Math.round(h * dpr));
+		highlightCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+	}
+}
+
+function renderCharHighlights(highlightQuads, yourCharIndices, mySide) {
+	if (!highlightCanvas || !highlightCtx || !highlightQuads || !Array.isArray(yourCharIndices) || yourCharIndices.length === 0 || mySide === "spectator") {
+		clearCharHighlights();
+		return;
+	}
+
+	let bodyH = 0;
+	let hasAnyValid = false;
+	for (let k = 0; k < yourCharIndices.length; k++) {
+		const idx = yourCharIndices[k];
+		if (idx < 0 || idx >= 4) continue;
+		const qList = highlightQuads[idx];
+		if (!qList) continue;
+		for (let p = 0; p < 3; p++) {
+			const q = qList[p];
+			if (q && q.valid) {
+				hasAnyValid = true;
+				if (p === 0 && !bodyH) {
+					bodyH = Math.hypot(q.x0 - q.x3, q.y0 - q.y3);
+				}
+			}
+		}
+	}
+
+	if (!hasAnyValid) {
+		clearCharHighlights();
+		return;
+	}
+
+	if (highlightCanvas.hidden) highlightCanvas.hidden = false;
+	syncHighlightCanvasSize();
+	highlightCtx.clearRect(0, 0, hlCanvasW, hlCanvasH);
+
+	const scaleH = bodyH > 0 ? bodyH : 64;
+	const outerW = Math.max(3.5, Math.min(7, scaleH * 0.055));
+	const innerW = Math.max(1.8, Math.min(3.5, scaleH * 0.028));
+	const outerColor = mySide === "left" ? "rgba(220, 38, 38, 0.92)" : "rgba(37, 99, 235, 0.92)";
+	const innerColor = "#fde047";
+
+	const traceControlledQuads = () => {
+		highlightCtx.beginPath();
+		for (let k = 0; k < yourCharIndices.length; k++) {
+			const idx = yourCharIndices[k];
+			if (idx < 0 || idx >= 4) continue;
+			const qList = highlightQuads[idx];
+			if (!qList) continue;
+			for (let p = 0; p < 3; p++) {
+				const q = qList[p];
+				if (!q || !q.valid) continue;
+				highlightCtx.moveTo(q.x0, q.y0);
+				highlightCtx.lineTo(q.x1, q.y1);
+				highlightCtx.lineTo(q.x2, q.y2);
+				highlightCtx.lineTo(q.x3, q.y3);
+				highlightCtx.closePath();
+			}
+		}
+	};
+
+	highlightCtx.globalCompositeOperation = "source-over";
+	highlightCtx.lineJoin = "round";
+	highlightCtx.lineCap = "round";
+
+	traceControlledQuads();
+	highlightCtx.strokeStyle = outerColor;
+	highlightCtx.lineWidth = outerW * 2;
+	highlightCtx.stroke();
+
+	highlightCtx.strokeStyle = innerColor;
+	highlightCtx.lineWidth = innerW * 2;
+	highlightCtx.stroke();
+
+	highlightCtx.globalCompositeOperation = "destination-out";
+	highlightCtx.fillStyle = "#000";
+	traceControlledQuads();
+	highlightCtx.fill();
+
+	highlightCtx.globalCompositeOperation = "source-over";
+}
+
 // Name Tags Under Characters (no interference!) + Per-Character Head Emojis
 function hideNameTags() {
+	clearCharHighlights();
 	playerNameLayer.hidden = true;
 	for (let i = 0; i < 4; i++) {
 		if (!nameTagEls[i].hidden) nameTagEls[i].hidden = true;
@@ -1405,11 +1514,12 @@ window.addEventListener("orientationchange", syncViewportBounds);
 document.addEventListener("fullscreenchange", syncViewportBounds);
 document.addEventListener("webkitfullscreenchange", syncViewportBounds);
 
-function updateNameTags({ coords, emoteCoords, charNames, yourCharIndices, mySide, emotes }) {
+function updateNameTags({ coords, emoteCoords, highlightQuads, charNames, yourCharIndices, mySide, emotes }) {
 	if (!coords) {
 		hideNameTags();
 		return;
 	}
+	renderCharHighlights(highlightQuads, yourCharIndices, mySide);
 	let anyVisible = false;
 	const vw = cachedVw;
 	const vh = cachedVh;

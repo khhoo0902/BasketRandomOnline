@@ -1968,6 +1968,16 @@ progress.tier-progress::-moz-progress-bar {
 	background: rgba(255, 255, 255, 0.16);
 }
 
+/* Controlled Character Outer Boundary Highlight */
+#char-highlight-canvas {
+	position: fixed;
+	inset: 0;
+	width: 100vw;
+	height: 100vh;
+	z-index: 35;
+	pointer-events: none;
+}
+
 /* Floating Name Tags (Under Characters) + Head Emojis */
 #player-name-layer {
 	position: fixed;

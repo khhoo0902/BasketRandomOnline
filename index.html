@@ -141,15 +141,6 @@ window.addEventListener("keydown", function(e) {
 				<span class="theme-opt-dark"><span class="theme-icon-slot" data-icon="dark_mode"></span><span class="visually-hidden">Switch to dark theme</span></span>
 				<span class="theme-opt-light"><span class="theme-icon-slot" data-icon="light_mode"></span><span class="visually-hidden">Switch to light theme</span></span>
 			</button>
-			<div class="popover-wrap">
-				<button type="button" id="lobby-vol-btn" class="btn-outline icon-only-btn" aria-label="Volume" aria-expanded="false"></button>
-				<div id="lobby-vol-popover" class="volume-popover card" hidden>
-					<button type="button" id="lobby-mute-btn" class="btn-ghost icon-only-btn" aria-label="Mute audio"></button>
-					<label for="lobby-volume-slider" class="visually-hidden">Volume</label>
-					<input type="range" id="lobby-volume-slider" class="volume-slider" min="0" max="100" value="80" aria-label="Volume">
-					<span id="lobby-vol-pct" class="vol-pct">80%</span>
-				</div>
-			</div>
 			<button type="button" id="install-pwa-btn" class="btn-outline btn-sm" hidden>Install</button>
 			<button type="button" id="account-btn" class="account-pill"></button>
 		</div>
@@ -486,7 +477,7 @@ window.addEventListener("keydown", function(e) {
 		<div id="hud-vol-popover" class="volume-popover card dark-popover" hidden>
 			<button type="button" id="hud-mute-btn" class="hud-icon-btn" aria-label="Mute audio"></button>
 			<label for="hud-volume-slider" class="visually-hidden">Game Volume</label>
-			<input type="range" id="hud-volume-slider" class="volume-slider" min="0" max="100" value="80" aria-label="Game Volume">
+			<input type="range" id="hud-volume-slider" class="volume-slider" min="0" max="100" value="50" aria-label="Game Volume">
 		</div>
 	</div>
 	<button type="button" id="hud-fs-btn" class="hud-icon-btn hud-interactive" aria-label="Fullscreen"></button>

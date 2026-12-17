@@ -192,11 +192,6 @@ const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
 const darkMql = window.matchMedia("(prefers-color-scheme: dark)");
 const serverStatusPill = document.getElementById("server-status-pill");
 const serverPingText = document.getElementById("server-ping-text");
-const lobbyVolBtn = document.getElementById("lobby-vol-btn");
-const lobbyVolPopover = document.getElementById("lobby-vol-popover");
-const lobbyMuteBtn = document.getElementById("lobby-mute-btn");
-const lobbyVolumeSlider = document.getElementById("lobby-volume-slider");
-const lobbyVolPct = document.getElementById("lobby-vol-pct");
 const installPwaBtn = document.getElementById("install-pwa-btn");
 const accountBtn = document.getElementById("account-btn");
 
@@ -493,16 +488,12 @@ function setVolumeUI(vol01) {
 	const pct = Math.round(Math.max(0, Math.min(1, vol01)) * 100);
 	const muted = pct <= 0;
 	if (!muted) lastNonZeroVolume = vol01;
-	for (const s of [lobbyVolumeSlider, hudVolumeSlider]) {
-		if (!s) continue;
-		if (Number(s.value) !== pct) s.value = String(pct);
-		s.setAttribute("aria-valuetext", muted ? "Muted" : `${pct}%`);
-		syncSliderCSS(s);
+	if (hudVolumeSlider) {
+		if (Number(hudVolumeSlider.value) !== pct) hudVolumeSlider.value = String(pct);
+		hudVolumeSlider.setAttribute("aria-valuetext", muted ? "Muted" : `${pct}%`);
+		syncSliderCSS(hudVolumeSlider);
 	}
-	if (lobbyVolPct) lobbyVolPct.textContent = `${pct}%`;
 	const iconName = muted ? "volume_off" : pct < 45 ? "volume_down" : "volume_up";
-	setIconContent(lobbyVolBtn, iconName, 20);
-	setIconContent(lobbyMuteBtn, iconName, 20);
 	setIconContent(hudVolBtn, iconName, 18);
 	setIconContent(hudMuteBtn, iconName, 18);
 }
@@ -1645,15 +1636,7 @@ for (const [key, btn] of Object.entries(navButtons)) {
 	btn.addEventListener("click", () => switchNavPage(key));
 }
 
-// Volume Popovers & Sliders
-lobbyVolBtn.addEventListener("click", (e) => {
-	e.stopPropagation();
-	brOnline.playUiSound("click");
-	const next = !lobbyVolPopover.hidden;
-	lobbyVolPopover.hidden = next;
-	lobbyVolBtn.setAttribute("aria-expanded", String(!next));
-});
-
+// In-game Volume Popover & Slider
 hudVolPopover.addEventListener("pointerdown", (e) => {
 	e.stopPropagation();
 });
@@ -1667,38 +1650,30 @@ hudVolBtn.addEventListener("click", (e) => {
 });
 
 document.addEventListener("pointerdown", (e) => {
-	if (!lobbyVolPopover.hidden && !e.target.closest(".popover-wrap")) {
-		lobbyVolPopover.hidden = true;
-		lobbyVolBtn.setAttribute("aria-expanded", "false");
-	}
 	if (!hudVolPopover.hidden && !e.target.closest(".popover-wrap")) {
 		hudVolPopover.hidden = true;
 		hudVolBtn.setAttribute("aria-expanded", "false");
 	}
 });
 
-for (const slider of [lobbyVolumeSlider, hudVolumeSlider]) {
-	syncSliderCSS(slider);
-	slider.addEventListener("input", () => {
-		syncSliderCSS(slider);
-		brOnline.setMasterVolume(Number(slider.value) / 100);
-	});
-}
+syncSliderCSS(hudVolumeSlider);
+hudVolumeSlider.addEventListener("input", () => {
+	syncSliderCSS(hudVolumeSlider);
+	brOnline.setMasterVolume(Number(hudVolumeSlider.value) / 100);
+});
 
 hudVolumeSlider.addEventListener("change", () => hudVolumeSlider.blur());
 hudVolumeSlider.addEventListener("pointerup", () => hudVolumeSlider.blur());
 
-for (const muteBtn of [lobbyMuteBtn, hudMuteBtn]) {
-	muteBtn.addEventListener("click", () => {
-		if (brOnline.masterVolume > 0.001) {
-			lastNonZeroVolume = brOnline.masterVolume;
-			brOnline.setMasterVolume(0);
-		} else {
-			brOnline.setMasterVolume(lastNonZeroVolume > 0.05 ? lastNonZeroVolume : 0.8);
-		}
-		muteBtn.blur();
-	});
-}
+hudMuteBtn.addEventListener("click", () => {
+	if (brOnline.masterVolume > 0.001) {
+		lastNonZeroVolume = brOnline.masterVolume;
+		brOnline.setMasterVolume(0);
+	} else {
+		brOnline.setMasterVolume(lastNonZeroVolume > 0.05 ? lastNonZeroVolume : 0.5);
+	}
+	hudMuteBtn.blur();
+});
 
 hudFsBtn.addEventListener("click", () => {
 	brOnline.toggleFullscreen();

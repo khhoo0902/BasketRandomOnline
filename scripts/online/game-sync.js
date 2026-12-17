@@ -29,7 +29,7 @@ function isInstAlive(inst) {
 
 const LOGIC_HZ = 60;
 const FRAME_MS = 1000 / LOGIC_HZ;
-const VOLUME_STORAGE_KEY = "br_online_volume";
+const VOLUME_STORAGE_KEY = "br_online_game_volume";
 const TOKEN_STORAGE_KEY = "br_online_auth_token";
 const NAME_STORAGE_KEY = "br_online_player_name";
 
@@ -208,8 +208,8 @@ class ClientSoundPlayer {
 		}
 	}
 
-	_tone(freqStart, freqEnd, durationSec, type = "sine", gainPeak = 0.08, delaySec = 0) {
-		if (this.volume <= 0.001 || !this.ctx || this.ctx.state !== "running") return;
+	_tone(freqStart, freqEnd, durationSec, type = "sine", gainPeak = 0.08, delaySec = 0, fullVolume = false) {
+		if ((!fullVolume && this.volume <= 0.001) || !this.ctx || this.ctx.state !== "running") return;
 		const t0 = this.ctx.currentTime + delaySec;
 		const osc = this.ctx.createOscillator();
 		const g = this.ctx.createGain();
@@ -222,38 +222,38 @@ class ClientSoundPlayer {
 		g.gain.linearRampToValueAtTime(gainPeak, t0 + 0.008);
 		g.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
 		osc.connect(g);
-		g.connect(this.masterGain || this.ctx.destination);
+		g.connect(fullVolume ? this.ctx.destination : (this.masterGain || this.ctx.destination));
 		osc.start(t0);
 		osc.stop(t0 + durationSec + 0.01);
 	}
 
 	playUi(kind = "click") {
 		this.unlock();
-		if (this.volume <= 0.001 || !this.ctx || this.ctx.state !== "running") return;
+		if (!this.ctx || this.ctx.state !== "running") return;
 		if (kind === "click") {
-			this._tone(540, 420, 0.045, "sine", 0.06);
+			this._tone(540, 420, 0.045, "sine", 0.06, 0, true);
 		} else if (kind === "tab") {
-			this._tone(440, 580, 0.055, "sine", 0.05);
+			this._tone(440, 580, 0.055, "sine", 0.05, 0, true);
 		} else if (kind === "toggle") {
-			this._tone(640, 760, 0.045, "triangle", 0.055);
+			this._tone(640, 760, 0.045, "triangle", 0.055, 0, true);
 		} else if (kind === "open") {
-			this._tone(380, 540, 0.075, "sine", 0.055);
+			this._tone(380, 540, 0.075, "sine", 0.055, 0, true);
 		} else if (kind === "ready") {
-			this._tone(523.25, 523.25, 0.07, "triangle", 0.07, 0);
-			this._tone(783.99, 783.99, 0.11, "triangle", 0.075, 0.065);
+			this._tone(523.25, 523.25, 0.07, "triangle", 0.07, 0, true);
+			this._tone(783.99, 783.99, 0.11, "triangle", 0.075, 0.065, true);
 		} else if (kind === "notify") {
-			this._tone(659.25, 659.25, 0.08, "sine", 0.075, 0);
-			this._tone(880, 880, 0.12, "sine", 0.08, 0.08);
+			this._tone(659.25, 659.25, 0.08, "sine", 0.075, 0, true);
+			this._tone(880, 880, 0.12, "sine", 0.08, 0.08, true);
 		} else if (kind === "error") {
-			this._tone(240, 175, 0.14, "sawtooth", 0.055);
+			this._tone(240, 175, 0.14, "sawtooth", 0.055, 0, true);
 		} else if (kind === "win") {
-			this._tone(523.25, 523.25, 0.09, "triangle", 0.08, 0);
-			this._tone(659.25, 659.25, 0.09, "triangle", 0.08, 0.08);
-			this._tone(783.99, 783.99, 0.1, "triangle", 0.08, 0.16);
-			this._tone(1046.5, 1046.5, 0.22, "triangle", 0.09, 0.25);
+			this._tone(523.25, 523.25, 0.09, "triangle", 0.08, 0, true);
+			this._tone(659.25, 659.25, 0.09, "triangle", 0.08, 0.08, true);
+			this._tone(783.99, 783.99, 0.1, "triangle", 0.08, 0.16, true);
+			this._tone(1046.5, 1046.5, 0.22, "triangle", 0.09, 0.25, true);
 		} else if (kind === "lose") {
-			this._tone(392, 349.23, 0.12, "triangle", 0.075, 0);
-			this._tone(329.63, 261.63, 0.22, "triangle", 0.075, 0.13);
+			this._tone(392, 349.23, 0.12, "triangle", 0.075, 0, true);
+			this._tone(329.63, 261.63, 0.22, "triangle", 0.075, 0.13, true);
 		}
 	}
 }
@@ -326,9 +326,9 @@ class BasketRandomOnline {
 		this.packetLossPct = 0;
 		this._lossSamples = [];
 
-		// Volume (persisted)
-		const savedVol = parseFloat(this._readStorage(VOLUME_STORAGE_KEY, "0.8"));
-		this.masterVolume = Number.isFinite(savedVol) ? clamp(savedVol, 0, 1) : 0.8;
+		// Game volume (persisted, default 50%)
+		const savedVol = parseFloat(this._readStorage(VOLUME_STORAGE_KEY, "0.5"));
+		this.masterVolume = Number.isFinite(savedVol) ? clamp(savedVol, 0, 1) : 0.5;
 		this.soundPlayer = new ClientSoundPlayer(this.masterVolume);
 
 		// Auto-fullscreen intent

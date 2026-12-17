@@ -1913,6 +1913,32 @@ progress.tier-progress::-moz-progress-bar {
 	color: #ffffff;
 }
 
+#hud-net {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.32rem;
+}
+
+.hud-sep {
+	opacity: 0.5;
+}
+
+.hud-loss.is-good {
+	color: #4ade80;
+}
+
+.hud-loss.is-warn {
+	color: #facc15;
+}
+
+.hud-loss.is-poor {
+	color: #fb923c;
+}
+
+.hud-loss.is-bad {
+	color: #f87171;
+}
+
 .hud-interactive,
 .volume-popover {
 	pointer-events: auto;

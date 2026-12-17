@@ -474,7 +474,13 @@ window.addEventListener("keydown", function(e) {
 <!-- IN-GAME HUD -->
 <div id="online-hud" hidden>
 	<span id="hud-role" class="hud-pill team-right">You · Right</span>
-	<span id="hud-net" class="hud-pill">0 ms · Opp 0 ms · 60 FPS</span>
+	<span id="hud-net" class="hud-pill">
+		<span id="hud-ping">0 ms</span>
+		<span class="hud-sep" aria-hidden="true">·</span>
+		<span id="hud-loss" class="hud-loss is-good">0% Loss</span>
+		<span class="hud-sep" aria-hidden="true">·</span>
+		<span id="hud-fps">60 FPS</span>
+	</span>
 	<div class="popover-wrap hud-interactive">
 		<button type="button" id="hud-vol-btn" class="hud-icon-btn" aria-label="Volume" aria-expanded="false"></button>
 		<div id="hud-vol-popover" class="volume-popover card dark-popover" hidden>

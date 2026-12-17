@@ -297,6 +297,9 @@ const readyToggleBtn = document.getElementById("ready-toggle-btn");
 const onlineHud = document.getElementById("online-hud");
 const hudRole = document.getElementById("hud-role");
 const hudNet = document.getElementById("hud-net");
+const hudPing = document.getElementById("hud-ping");
+const hudLoss = document.getElementById("hud-loss");
+const hudFps = document.getElementById("hud-fps");
 const hudVolBtn = document.getElementById("hud-vol-btn");
 const hudVolPopover = document.getElementById("hud-vol-popover");
 const hudMuteBtn = document.getElementById("hud-mute-btn");
@@ -1374,6 +1377,19 @@ function updateRoomScreen(state) {
 	}
 }
 
+function renderHudNet(myRttMs, lossPct, fps) {
+	const ping = Math.max(0, myRttMs | 0);
+	const loss = Math.max(0, Math.min(100, Math.round(Number(lossPct) || 0)));
+	const f = Math.max(0, fps | 0) || 60;
+	if (hudPing) hudPing.textContent = `${ping} ms`;
+	if (hudLoss) {
+		hudLoss.textContent = `${loss}% Loss`;
+		const cls = loss >= 15 ? "is-bad" : loss >= 5 ? "is-poor" : loss >= 1 ? "is-warn" : "is-good";
+		hudLoss.className = `hud-loss ${cls}`;
+	}
+	if (hudFps) hudFps.textContent = `${f} FPS`;
+}
+
 // Name Tags Under Characters (no interference!) + Per-Character Head Emojis
 function hideNameTags() {
 	playerNameLayer.hidden = true;
@@ -2091,7 +2107,7 @@ const uiBridge = {
 			}
 		}
 	},
-	enterMatch({ side, isSpectator, format, ranked, localName, myRttMs, oppRttMs, leftRttMs, rightRttMs, fps }) {
+	enterMatch({ side, isSpectator, format, ranked, localName, myRttMs, lossPct = 0, fps }) {
 		authGate.hidden = true;
 		appShell.hidden = true;
 		closeMatchModals();
@@ -2104,24 +2120,19 @@ const uiBridge = {
 		if (isSpectator || side === "spectator") {
 			hudRole.textContent = `Spectating · ${tagMode}`;
 			hudRole.className = "hud-pill";
-			hudNet.textContent = `L ${leftRttMs || 0} ms · R ${rightRttMs || 0} ms · ${fps || 60} FPS`;
 			emoteBar.hidden = true;
 		} else {
 			const sideLabel = side === "left" ? "Left" : "Right";
 			hudRole.textContent = localName ? `${localName} · ${sideLabel} (${tagMode})` : sideLabel;
 			hudRole.className = side === "left" ? "hud-pill team-left" : "hud-pill team-right";
-			hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
 			emoteBar.hidden = false;
 		}
+		renderHudNet(myRttMs, lossPct, fps);
 
 		onlineHud.hidden = false;
 	},
-	updateHud(myRttMs, oppRttMs, fps, isSpectator = false, leftRttMs = 0, rightRttMs = 0) {
-		if (isSpectator) {
-			hudNet.textContent = `L ${leftRttMs || 0} ms · R ${rightRttMs || 0} ms · ${fps || 60} FPS`;
-		} else {
-			hudNet.textContent = `You ${myRttMs || 0} ms · Opp ${oppRttMs || 0} ms · ${fps || 60} FPS`;
-		}
+	updateHud(myRttMs, lossPct, fps) {
+		renderHudNet(myRttMs, lossPct, fps);
 	},
 	updateNameTags,
 	hideNameTags,

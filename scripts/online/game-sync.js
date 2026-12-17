@@ -323,6 +323,8 @@ class BasketRandomOnline {
 		this.rematchTotalCount = 2;
 		this.myRttMs = 0;
 		this.oppRttMs = 0;
+		this.packetLossPct = 0;
+		this._lossSamples = [];
 
 		// Volume (persisted)
 		const savedVol = parseFloat(this._readStorage(VOLUME_STORAGE_KEY, "0.8"));
@@ -395,6 +397,7 @@ class BasketRandomOnline {
 		this._controlledSkinNames = new Set();
 		this._controlledArmNames = new Set();
 		this._glowHookInstalled = false;
+		this._glowBlinkStartMs = 0;
 		this._nameTagCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
 		this._emoteCoords = Array.from({ length: 4 }, () => ({ x: 0, y: 0, valid: false }));
 		this._nameTagPayload = {
@@ -492,6 +495,40 @@ class BasketRandomOnline {
 		}
 	}
 
+	_getRoundBlinkIntensity(now) {
+		if (this.phase !== "playing" || !this._glowBlinkStartMs) return 0;
+		const elapsed = now - this._glowBlinkStartMs;
+		const BLINK_MS = 360; // 2 smooth blinks = 720 ms at round start, then OFF
+		if (elapsed < 0 || elapsed >= BLINK_MS * 2) return 0;
+		const phase = (elapsed % BLINK_MS) / BLINK_MS;
+		return Math.sin(phase * Math.PI);
+	}
+
+	_recomputePacketLoss(now) {
+		const cutoff = now - 3000;
+		while (this._lossSamples.length > 0 && this._lossSamples[0].t < cutoff) {
+			this._lossSamples.shift();
+		}
+		let rx = 0;
+		let lost = 0;
+		for (let i = 0; i < this._lossSamples.length; i++) {
+			rx += this._lossSamples[i].rx;
+			lost += this._lossSamples[i].lost;
+		}
+		if (
+			this.phase === "playing" &&
+			!this.isTabPaused() &&
+			!this.waitingForLayoutStart &&
+			this.roundTicksElapsed > 10 &&
+			this.lastArrivalMs > 0 &&
+			now - this.lastArrivalMs > 120
+		) {
+			lost += Math.min(180, Math.max(0, Math.floor((now - this.lastArrivalMs) / FRAME_MS) - 1));
+		}
+		const total = rx + lost;
+		this.packetLossPct = total > 0 ? Math.min(100, Math.round((lost / total) * 100)) : 0;
+	}
+
 	_installSpriteGlowHook() {
 		if (this._glowHookInstalled) return;
 		const C3 = self.C3;
@@ -522,6 +559,11 @@ class BasketRandomOnline {
 				return origDraw.call(this, wi, renderer);
 			}
 
+			const intensity = online._getRoundBlinkIntensity(performance.now());
+			if (intensity <= 0.01) {
+				return origDraw.call(this, wi, renderer);
+			}
+
 			let quad = this._bquadRef;
 			if (this._runtime.IsPixelRoundingEnabled()) quad = wi.PixelRoundQuad(quad);
 			const tex = this._currentQuadTex;
@@ -537,10 +579,12 @@ class BasketRandomOnline {
 
 			if (isSkin) {
 				// 1. Soft pixel-fitted golden outer aura behind skin sprite
+				const aOut = 0.28 * intensity;
+				const aIn = 0.62 * intensity;
 				renderer.SetAlphaBlend();
-				renderer.SetColorRgba(1.0 * 0.28, 0.86 * 0.28, 0.10 * 0.28, 0.28);
+				renderer.SetColorRgba(1.0 * aOut, 0.86 * aOut, 0.10 * aOut, aOut);
 				for (let k = 0; k < 4; k++) drawOffset(OUTER_OFFSETS[k][0], OUTER_OFFSETS[k][1]);
-				renderer.SetColorRgba(1.0 * 0.62, 0.85 * 0.62, 0.12 * 0.62, 0.62);
+				renderer.SetColorRgba(1.0 * aIn, 0.85 * aIn, 0.12 * aIn, aIn);
 				for (let k = 0; k < 4; k++) drawOffset(INNER_OFFSETS[k][0], INNER_OFFSETS[k][1]);
 
 				// 2. Normal sprite
@@ -550,12 +594,12 @@ class BasketRandomOnline {
 
 				// 3. Subtle warm yellow glow on the skin itself
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.28, 0.24, 0.02, 1);
+				renderer.SetColorRgba(0.28 * intensity, 0.24 * intensity, 0.02 * intensity, 1);
 				renderer.Quad4(quad, tex);
 			} else {
 				// Arm has a 1px black border: additive aura keeps black pixels at 0 (no dark smudge)
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.30, 0.25, 0.02, 1);
+				renderer.SetColorRgba(0.30 * intensity, 0.25 * intensity, 0.02 * intensity, 1);
 				for (let k = 0; k < 4; k++) drawOffset(ARM_OFFSETS[k][0], ARM_OFFSETS[k][1]);
 
 				// 2. Normal arm
@@ -565,7 +609,7 @@ class BasketRandomOnline {
 
 				// 3. Subtle warm yellow sheen on arm skin
 				renderer.SetNamedBlendMode("additive");
-				renderer.SetColorRgba(0.26, 0.22, 0.02, 1);
+				renderer.SetColorRgba(0.26 * intensity, 0.22 * intensity, 0.02 * intensity, 1);
 				renderer.Quad4(quad, tex);
 			}
 
@@ -1100,6 +1144,9 @@ class BasketRandomOnline {
 		this._invalidateCachedRefs();
 		this._controlledSkinNames?.clear();
 		this._controlledArmNames?.clear();
+		this._glowBlinkStartMs = 0;
+		this._lossSamples.length = 0;
+		this.packetLossPct = 0;
 		this.snapshots.length = 0;
 		this.snapshotPoolIdx = 0;
 		this.hasRenderTick = false;
@@ -1326,7 +1373,7 @@ class BasketRandomOnline {
 			this.myRttMs = ms | 0;
 			this.ui?.updateServerConnection?.(this.peer.connected, this.myRttMs);
 			if (this.phase === "playing") {
-				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps, this.isSpectator, this.leftRttMs, this.rightRttMs);
+				this.ui?.updateHud?.(this.myRttMs, this.packetLossPct, this.currentFps);
 			}
 		};
 
@@ -1343,9 +1390,7 @@ class BasketRandomOnline {
 			for (const s of this.spectators) {
 				if (s && pings[s.id] !== undefined) s.rttMs = pings[s.id] | 0;
 			}
-			if (this.phase === "playing") {
-				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps, this.isSpectator, this.leftRttMs, this.rightRttMs);
-			} else if (this.phase === "room") {
+			if (this.phase === "room") {
 				this.ui?.updateRoomPings?.(pings);
 			}
 		};
@@ -1508,6 +1553,7 @@ class BasketRandomOnline {
 		this._clearAllInputs();
 		this.pendingSeed = msg.seed >>> 0;
 		this.phase = "playing";
+		this._glowBlinkStartMs = 0;
 		this._updateControlledGlowSets();
 
 		if (this.wantAutoFullscreen && !this.isSpectator) {
@@ -1525,9 +1571,7 @@ class BasketRandomOnline {
 			localName: this.localName,
 			winScore: this.winScore,
 			myRttMs: this.myRttMs,
-			oppRttMs: this.oppRttMs,
-			leftRttMs: this.leftRttMs,
-			rightRttMs: this.rightRttMs,
+			lossPct: this.packetLossPct,
 			fps: this.currentFps
 		});
 		this._triggerSeededLayoutRestart(this.pendingSeed);
@@ -1615,7 +1659,8 @@ class BasketRandomOnline {
 			this.fpsFrames = 0;
 			this.fpsLastMs = now;
 			if (this.phase === "playing") {
-				this.ui?.updateHud?.(this.myRttMs, this.oppRttMs, this.currentFps, this.isSpectator, this.leftRttMs, this.rightRttMs);
+				this._recomputePacketLoss(now);
+				this.ui?.updateHud?.(this.myRttMs, this.packetLossPct, this.currentFps);
 			}
 		}
 
@@ -1752,6 +1797,12 @@ class BasketRandomOnline {
 		const delta = (snap.tick - newest.tick + 65536) & 0xffff;
 		if (delta === 0) return;
 		if (delta < 32768) {
+			const lost = delta > 1 ? Math.min(60, delta - 1) : 0;
+			this._lossSamples.push({ t: now, rx: 1, lost });
+			const cutoff = now - 3000;
+			while (this._lossSamples.length > 0 && this._lossSamples[0].t < cutoff) {
+				this._lossSamples.shift();
+			}
 			if (buf.length >= 15) buf.shift();
 			buf.push(snap);
 			this.snapshotPoolIdx = (this.snapshotPoolIdx + 1) & 15;
@@ -1760,6 +1811,10 @@ class BasketRandomOnline {
 
 	_tickClientRender(runtime, now) {
 		if (this.roundTicksElapsed < 2) return;
+
+		if (!this._glowBlinkStartMs && this.snapshots.length > 0 && this.hasRenderTick) {
+			this._glowBlinkStartMs = now;
+		}
 
 		if (this.clientGroupsLockedForRound !== this.roundId) {
 			this.clientGroupsLockedForRound = this.roundId;
@@ -1959,6 +2014,7 @@ class BasketRandomOnline {
 
 	_onMatchOver(msg) {
 		this.phase = "gameover";
+		this._glowBlinkStartMs = 0;
 		this._updateControlledGlowSets();
 		this.localAway = false;
 		this.remoteAway = false;

@@ -2165,8 +2165,24 @@ dialog[open]:has(.modal-wide) {
 	flex-wrap: wrap;
 }
 
-.career-stats-grid {
+.career-stats-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+.career-row-3 {
 	grid-template-columns: repeat(3, 1fr);
+}
+
+.career-row-4 {
+	grid-template-columns: repeat(4, 1fr);
+}
+
+@media (max-width: 480px) {
+	.career-row-4 {
+		grid-template-columns: repeat(2, 1fr);
+	}
 }
 
 .stat-pills-row {

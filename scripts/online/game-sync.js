@@ -277,11 +277,13 @@ class BasketRandomOnline {
 		this.roomsList = [];
 		this.friendsData = { friends: [], incoming: [], outgoing: [] };
 		this.pendingJoinPin = "";
+		this.pendingInviteUserId = "";
 		this.startingMatch = false;
 
 		// Side & room state
 		this.localName = sanitizePlayerName(this._readStorage(NAME_STORAGE_KEY, ""), "Player");
 		this.isHost = false;
+		this.hostName = "";
 		this.myMemberId = "";
 		this.mySeat = "play"; // "play" | "spectate"
 		this.mySeatKey = null; // "redFront" | "redBack" | "blueFront" | "blueBack" | null
@@ -726,7 +728,7 @@ class BasketRandomOnline {
 		return safe;
 	}
 
-	createLobby(playerName) {
+	createLobby(playerName, autoInviteUserId = "") {
 		this.soundPlayer.unlock();
 		this._clearMatchBuffers();
 		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
@@ -735,6 +737,7 @@ class BasketRandomOnline {
 		this.pin = "";
 		this.phase = "room";
 		this.pendingJoinPin = "";
+		this.pendingInviteUserId = autoInviteUserId || "";
 		this.peer.connect({ token: this.authToken, guestName: displayName });
 		this.peer.hostRoom(displayName);
 	}
@@ -742,6 +745,7 @@ class BasketRandomOnline {
 	joinByPin(pin, playerName) {
 		this.soundPlayer.unlock();
 		this._clearMatchBuffers();
+		if (this.phase === "gameover") this.phase = "lobby";
 		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
 		this.localName = displayName;
 		this.role = "guest";
@@ -754,6 +758,7 @@ class BasketRandomOnline {
 	spectateRoom(pin, playerName) {
 		this.soundPlayer.unlock();
 		this._clearMatchBuffers();
+		if (this.phase === "gameover") this.phase = "lobby";
 		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
 		this.localName = displayName;
 		this.role = "spectator";
@@ -821,6 +826,8 @@ class BasketRandomOnline {
 		this.peer.leaveRoom();
 		this.role = null;
 		this.isHost = false;
+		this.hostName = "";
+		this.pendingInviteUserId = "";
 		this.myMemberId = "";
 		this.mySeat = "play";
 		this.mySeatKey = null;
@@ -847,6 +854,7 @@ class BasketRandomOnline {
 		return {
 			role: this.role,
 			isHost: this.isHost,
+			hostName: this.hostName,
 			myId: this.myMemberId,
 			mySeat: this.mySeat,
 			mySeatKey: this.mySeatKey,
@@ -1056,7 +1064,13 @@ class BasketRandomOnline {
 		this.peer.onRoomCreated = (msg) => {
 			this.role = "host";
 			this.pin = String(msg.pin || "");
+			this.hostName = msg.name || this.localName || "Host";
 			this.phase = "room";
+			if (this.pendingInviteUserId) {
+				const uid = this.pendingInviteUserId;
+				this.pendingInviteUserId = "";
+				this.peer.inviteFriend(uid);
+			}
 			this.ui?.enterRoom?.(this.getRoomState());
 		};
 
@@ -1077,7 +1091,8 @@ class BasketRandomOnline {
 			this.spectators = Array.isArray(msg.spectators) ? msg.spectators : [];
 			this.maxSpectators = msg.maxSpectators || 6;
 			this.canStartMatch = Boolean(msg.canStart);
-			this.hostMeta = this.players.find((p) => p?.isHost) || this.players[0] || null;
+			this.hostMeta = [...this.players, ...this.spectators].find((p) => p?.isHost) || this.players[0] || null;
+			this.hostName = msg.hostName || this.hostMeta?.name || this.hostName || "Host";
 			this.guestMeta = this.players.find((p) => p && p !== this.hostMeta) || null;
 			this.remoteHelloReceived = Boolean(this.matchFormat);
 			this.remoteRoomReady = this.canStartMatch;
@@ -1121,6 +1136,8 @@ class BasketRandomOnline {
 			this._clearMatchBuffers();
 			this.role = null;
 			this.isHost = false;
+			this.hostName = "";
+			this.pendingInviteUserId = "";
 			this.mySeat = "play";
 			this.isSpectator = false;
 			this.pin = "";
@@ -1178,6 +1195,8 @@ class BasketRandomOnline {
 			this._clearMatchBuffers();
 			this.role = null;
 			this.isHost = false;
+			this.hostName = "";
+			this.pendingInviteUserId = "";
 			this.mySeat = "play";
 			this.isSpectator = false;
 			this.players = [null, null];
@@ -1283,6 +1302,8 @@ class BasketRandomOnline {
 				this._clearMatchBuffers();
 				this.role = null;
 				this.isHost = false;
+				this.hostName = "";
+				this.pendingInviteUserId = "";
 				this.mySeat = "play";
 				this.mySeatKey = null;
 				this.isSpectator = false;
@@ -1370,6 +1391,7 @@ class BasketRandomOnline {
 		this.pauseSavedTimeScale = 1;
 		this.localAway = this.isSpectator ? false : document.visibilityState !== "visible";
 		this.remoteAway = false;
+		this.activeEmotes.fill(null);
 		this._clearAllInputs();
 		this.pendingSeed = msg.seed >>> 0;
 		this.phase = "playing";

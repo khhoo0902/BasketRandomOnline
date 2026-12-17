@@ -342,11 +342,12 @@ window.addEventListener("keydown", function(e) {
 		<!-- ACTIVE GAME ROOM -->
 		<section id="view-room" class="room-layout" hidden aria-label="Game Room">
 			<div class="room-topbar card">
-				<button type="button" id="room-leave-btn" class="btn-outline btn-sm">Leave</button>
+				<h2 id="room-title" class="room-title">Host's Room</h2>
 				<div class="room-pin-group">
 					<span id="room-pin-badge" class="pin-badge">PIN 000 000</span>
 					<button type="button" id="copy-pin-btn" class="btn-outline btn-xs">Copy PIN</button>
 					<button type="button" id="copy-link-btn" class="btn-outline btn-xs">Copy Link</button>
+					<button type="button" id="room-invite-btn" class="btn-primary btn-xs" hidden>Invite</button>
 				</div>
 			</div>
 
@@ -389,11 +390,8 @@ window.addEventListener("keydown", function(e) {
 								<h2>Spectators</h2>
 								<span id="spectators-count-badge" class="count-pill">0 / 6</span>
 							</div>
-							<button type="button" id="switch-seat-btn" class="btn-outline btn-xs">Spectate</button>
 						</div>
-						<div id="room-spectators-list" class="item-list">
-							<div class="empty-state compact-empty">No spectators</div>
-						</div>
+						<div id="room-spectators-list" class="spectators-grid"></div>
 					</div>
 				</div>
 
@@ -444,6 +442,7 @@ window.addEventListener("keydown", function(e) {
 			<div class="room-footer card">
 				<span id="room-status" class="room-status-text" role="status" aria-live="polite"></span>
 				<div class="room-footer-actions">
+					<button type="button" id="room-leave-btn" class="btn-danger btn-lg">Leave</button>
 					<button type="button" id="start-match-btn" class="btn-primary btn-lg" hidden disabled>Start Match</button>
 					<button type="button" id="ready-toggle-btn" class="btn-primary btn-lg" hidden>Ready</button>
 				</div>

@@ -2436,14 +2436,41 @@ dialog[open]:has(.modal-wide) {
 	color: #fed7aa;
 }
 
+.shell-main > .page-stack,
+.shell-main > .room-layout {
+	zoom: 0.8;
+}
+
 /* Compact Mobile & Landscape Phone Layout */
+@media (max-height: 540px), (pointer: coarse) {
+	.shell-header {
+		padding-left: max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
+		padding-right: max(28px, calc(env(safe-area-inset-right, 0px) + 12px));
+	}
+
+	.shell-main {
+		padding-left: max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
+		padding-right: max(28px, calc(env(safe-area-inset-right, 0px) + 12px));
+	}
+
+	.bottom-nav {
+		padding-left: max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
+		padding-right: max(28px, calc(env(safe-area-inset-right, 0px) + 12px));
+	}
+
+	.auth-gate {
+		padding-left: max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
+		padding-right: max(28px, calc(env(safe-area-inset-right, 0px) + 12px));
+	}
+}
+
 @media (max-height: 540px) {
 	:root {
 		--target-size: 36px;
 	}
 
 	.shell-header {
-		padding: calc(0.3rem + env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) 0.3rem max(0.75rem, env(safe-area-inset-left, 0px));
+		padding: calc(0.3rem + env(safe-area-inset-top, 0px)) max(28px, calc(env(safe-area-inset-right, 0px) + 12px)) 0.3rem max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
 	}
 
 	.shell-header .brand-logo {
@@ -2463,7 +2490,7 @@ dialog[open]:has(.modal-wide) {
 	}
 
 	.shell-main {
-		padding: 0.5rem max(0.75rem, env(safe-area-inset-right, 0px)) 0.5rem max(0.75rem, env(safe-area-inset-left, 0px));
+		padding: 0.5rem max(28px, calc(env(safe-area-inset-right, 0px) + 12px)) 0.5rem max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
 	}
 
 	.page-stack,
@@ -2524,7 +2551,7 @@ dialog[open]:has(.modal-wide) {
 	}
 
 	.bottom-nav {
-		padding: 0.25rem max(0.5rem, env(safe-area-inset-right, 0px)) max(0.25rem, env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-left, 0px));
+		padding: 0.25rem max(28px, calc(env(safe-area-inset-right, 0px) + 12px)) max(0.25rem, env(safe-area-inset-bottom, 0px)) max(28px, calc(env(safe-area-inset-left, 0px) + 12px));
 	}
 
 	.nav-item {

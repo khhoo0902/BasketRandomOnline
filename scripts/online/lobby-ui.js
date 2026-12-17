@@ -209,10 +209,6 @@ const toastDeclineBtn = document.getElementById("toast-decline-btn");
 const createRoomBtn = document.getElementById("create-room-btn");
 const joinPinForm = document.getElementById("join-pin-form");
 const pinInput = document.getElementById("pin-input");
-const guestProfileCard = document.getElementById("guest-profile-card");
-const guestRenameForm = document.getElementById("guest-rename-form");
-const playerNameInput = document.getElementById("player-name-input");
-const guestSigninCta = document.getElementById("guest-signin-cta");
 
 const roomsCountBadge = document.getElementById("rooms-count-badge");
 const roomsListEl = document.getElementById("rooms-list");
@@ -602,7 +598,6 @@ function updateAccountAccessUI() {
 	const authed = Boolean(brOnline.user);
 	navButtons.friends.hidden = !authed;
 	navButtons.profile.hidden = !authed;
-	guestProfileCard.hidden = authed;
 
 	if (authed) {
 		const u = brOnline.user;
@@ -613,7 +608,6 @@ function updateAccountAccessUI() {
 	} else {
 		accountBtn.textContent = "Sign In";
 		accountBtn.prepend(createFlagNode(brOnline.countryCode));
-		playerNameInput.value = brOnline.localName || "Player";
 	}
 }
 
@@ -1768,18 +1762,6 @@ guestEntryForm.addEventListener("submit", (e) => {
 	brOnline.playUiSound("click");
 	brOnline.enterAsGuest(guestNameInput.value);
 	enterLobbyShell();
-});
-
-guestRenameForm.addEventListener("submit", (e) => {
-	e.preventDefault();
-	brOnline.playUiSound("click");
-	playerNameInput.value = brOnline.setGuestName(playerNameInput.value);
-	showToast("Nickname saved");
-});
-
-guestSigninCta.addEventListener("click", () => {
-	brOnline.playUiSound("click");
-	showAuthGate(false);
 });
 
 // Top Header Account Pill -> jumps straight to Profile page (or Auth Gate for guests)

@@ -2456,8 +2456,8 @@ dialog[open]:has(.modal-wide) {
 	color: #fed7aa;
 }
 
-/* Compact Mobile & Landscape Phone Layout */
-@media (max-height: 540px), (pointer: coarse) {
+/* Compact Phone-Only Layout (excludes tablets/iPad and desktop) */
+@media (max-height: 540px), (max-width: 540px) {
 	.shell-main > .page-stack,
 	.shell-main > .room-layout,
 	.auth-gate-card {

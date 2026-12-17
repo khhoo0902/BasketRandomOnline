@@ -1186,8 +1186,14 @@ progress.tier-progress::-moz-progress-bar {
 
 .tiers-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+	grid-template-columns: repeat(5, minmax(0, 1fr));
 	gap: 0.45rem;
+}
+
+@media (max-width: 540px) {
+	.tiers-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 }
 
 .tier-step-chip {

@@ -2361,34 +2361,38 @@ const uiBridge = {
 		item.addEventListener("animationend", cleanup, { once: true });
 		setTimeout(cleanup, 2700);
 	},
-	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false, returnedNames = []) {
+	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false, returnedNames = [], rematchDisabled = false) {
+		const isDisabled = Boolean(rematchDisabled || returnedNames.length > 0);
 		const returnedNote = returnedNames.length > 0
 			? `${returnedNames.join(", ")} returned to room.`
-			: "";
+			: (isDisabled ? "Rematch unavailable." : "");
 		if (isSpectator) {
-			if (readyCount >= totalCount) {
+			if (readyCount >= totalCount && !isDisabled) {
 				gameoverStatus.hidden = false;
 				gameoverStatus.textContent = "Starting rematch...";
-			} else if (readyCount > 0) {
-				gameoverStatus.hidden = false;
-				gameoverStatus.textContent = `Rematch ${readyCount}/${totalCount}`;
 			} else if (returnedNote) {
 				gameoverStatus.hidden = false;
 				gameoverStatus.textContent = returnedNote;
+			} else if (readyCount > 0) {
+				gameoverStatus.hidden = false;
+				gameoverStatus.textContent = `Rematch ${readyCount}/${totalCount}`;
 			} else {
 				gameoverStatus.hidden = true;
 				gameoverStatus.textContent = "";
 			}
 			return;
 		}
-		if (localReady) {
+		if (isDisabled) {
+			rematchBtn.disabled = true;
+			rematchBtn.textContent = "Rematch";
+		} else if (localReady) {
 			rematchBtn.disabled = true;
 			rematchBtn.textContent = `Rematch Ready (${readyCount}/${totalCount})`;
 		} else {
 			rematchBtn.disabled = false;
 			rematchBtn.textContent = readyCount > 0 ? `Rematch (${readyCount}/${totalCount})` : "Rematch";
 		}
-		if (readyCount >= totalCount) {
+		if (readyCount >= totalCount && !isDisabled) {
 			gameoverStatus.hidden = false;
 			gameoverStatus.textContent = "Starting rematch...";
 		} else if (returnedNote) {

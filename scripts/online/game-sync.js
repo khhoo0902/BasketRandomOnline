@@ -320,6 +320,7 @@ class BasketRandomOnline {
 		this.remoteHelloReceived = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.rematchDisabled = false;
 		this.rematchReadyCount = 0;
 		this.rematchTotalCount = 2;
 		this.myRttMs = 0;
@@ -1094,7 +1095,7 @@ class BasketRandomOnline {
 
 	requestRematch() {
 		this.soundPlayer.unlock();
-		if (this.phase !== "gameover" || !this.peer.connected || this.localRematchReady || this.isSpectator) return;
+		if (this.phase !== "gameover" || !this.peer.connected || this.localRematchReady || this.rematchDisabled || this.isSpectator) return;
 		this.wantAutoFullscreen = this.isMobileOrTablet();
 		this.tryAutoFullscreen();
 		this.localRematchReady = true;
@@ -1200,6 +1201,7 @@ class BasketRandomOnline {
 		this.remoteHelloReceived = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.rematchDisabled = false;
 		this.localAway = false;
 		this.remoteAway = false;
 		this.activeEmotes.fill(null);
@@ -1469,12 +1471,13 @@ class BasketRandomOnline {
 				if (this.phase !== "gameover") return;
 				const readyIds = Array.isArray(msg.readyIds) ? msg.readyIds : [];
 				const returnedNames = Array.isArray(msg.returnedNames) ? msg.returnedNames : [];
+				this.rematchDisabled = Boolean(msg.rematchDisabled || returnedNames.length > 0);
 				if (!this.isSpectator) {
-					this.localRematchReady = readyIds.includes(this.myMemberId);
+					this.localRematchReady = !this.rematchDisabled && readyIds.includes(this.myMemberId);
 				}
 				this.rematchReadyCount = msg.readyCount | 0;
 				this.rematchTotalCount = msg.totalCount || Math.max(2, this.players.length);
-				this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount, this.rematchTotalCount, this.isSpectator, returnedNames);
+				this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount, this.rematchTotalCount, this.isSpectator, returnedNames, this.rematchDisabled);
 			} else if (msg.type === "round-start") {
 				this._onServerRoundStart(msg);
 			} else if (msg.type === "goal-scored") {
@@ -1589,6 +1592,7 @@ class BasketRandomOnline {
 		this.remoteRoomReady = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.rematchDisabled = false;
 		this.pauseSavedTimeScale = 1;
 		this.localAway = this.isSpectator ? false : document.visibilityState !== "visible";
 		this.remoteAway = false;
@@ -2100,6 +2104,7 @@ class BasketRandomOnline {
 		this.remoteAway = false;
 		this.localRematchReady = false;
 		this.remoteRematchReady = false;
+		this.rematchDisabled = false;
 		this.rematchReadyCount = 0;
 		this.rematchTotalCount = Math.max(2, this.players.length);
 		this._clearAllInputs();

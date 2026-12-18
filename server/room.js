@@ -890,16 +890,28 @@ class GameRoom {
 
 		if (msg.type === "rematch-vote" && this.phase === "gameover") {
 			if (member.seat !== "play" || !this.getMatchFormat()) return;
-			member.rematchReady = true;
 			const seated = this.getSeatedPlayers();
-			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 			const returnedNames = seated.filter((m) => !m.inGameover).map((m) => m.meta?.name || "Player");
+			if (returnedNames.length > 0) {
+				this._broadcastJson({
+					type: "rematch-state",
+					readyIds: [],
+					readyCount: 0,
+					totalCount: seated.length,
+					returnedNames,
+					rematchDisabled: true
+				});
+				return;
+			}
+			member.rematchReady = true;
+			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 			this._broadcastJson({
 				type: "rematch-state",
 				readyIds,
 				readyCount: readyIds.length,
 				totalCount: seated.length,
-				returnedNames
+				returnedNames: [],
+				rematchDisabled: false
 			});
 			if (seated.length >= 2 && readyIds.length === seated.length && !this.startingMatch) {
 				await this._startMatch(true);
@@ -911,20 +923,31 @@ class GameRoom {
 			member.inGameover = false;
 			member.rematchReady = false;
 			member.ready = member.seat === "play" && member.ws === this.hostWs;
-			const anyStillViewing = [...this.members.values()].some((m) => m.inGameover);
-			if (!anyStillViewing) {
+			const seated = this.getSeatedPlayers();
+			const anyPlayerStillViewing = seated.some((m) => m.inGameover);
+			if (!anyPlayerStillViewing) {
+				for (const m of this.members.values()) {
+					if (m.inGameover) {
+						m.inGameover = false;
+						this._sendJson(m.ws, { type: "back-to-room" });
+					}
+				}
 				this._finishGameoverToRoom();
 				return;
 			}
-			const seated = this.getSeatedPlayers();
-			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 			const returnedNames = seated.filter((m) => !m.inGameover).map((m) => m.meta?.name || "Player");
+			const rematchDisabled = returnedNames.length > 0 || !this.getMatchFormat();
+			if (rematchDisabled) {
+				for (const m of seated) m.rematchReady = false;
+			}
+			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 			this._broadcastJson({
 				type: "rematch-state",
 				readyIds,
 				readyCount: readyIds.length,
 				totalCount: seated.length,
-				returnedNames
+				returnedNames,
+				rematchDisabled
 			});
 			this._broadcastRoomState();
 			this.onStateChange?.();
@@ -1626,20 +1649,31 @@ class GameRoom {
 		}
 
 		if (wasGameover) {
-			const anyStillViewing = [...this.members.values()].some((m) => m.inGameover);
-			if (!anyStillViewing) {
+			const seated = this.getSeatedPlayers();
+			const anyPlayerStillViewing = seated.some((m) => m.inGameover);
+			if (!anyPlayerStillViewing) {
+				for (const m of this.members.values()) {
+					if (m.inGameover) {
+						m.inGameover = false;
+						this._sendJson(m.ws, { type: "back-to-room" });
+					}
+				}
 				this.phase = "waiting";
 				this._updatePhaseFromSlots();
 			} else {
-				const seated = this.getSeatedPlayers();
-				const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 				const returnedNames = seated.filter((m) => !m.inGameover).map((m) => m.meta?.name || "Player");
+				const rematchDisabled = returnedNames.length > 0 || !this.getMatchFormat();
+				if (rematchDisabled) {
+					for (const m of seated) m.rematchReady = false;
+				}
+				const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
 				this._broadcastJson({
 					type: "rematch-state",
 					readyIds,
 					readyCount: readyIds.length,
 					totalCount: seated.length,
-					returnedNames
+					returnedNames,
+					rematchDisabled
 				});
 			}
 			this._broadcastRoomState();

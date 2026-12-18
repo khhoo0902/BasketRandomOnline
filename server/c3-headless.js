@@ -1035,8 +1035,13 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					}
 
 					// Rim hit detection: bellsoc (256) or metal (8) near hoop height (y < 112), only when ball is free in flight
+					// Only count as a reboundable rim hit when it hits the opponent's rim (not the shooter's own rim)
 					if (!isBallHeld && ((soundBitsThisTick & 256) || ((soundBitsThisTick & 8) && by < 112))) {
-						roundTracker.rimHitActive = true;
+						const rimSide = bx < 145 ? "left" : "right";
+						const shooterSide = roundTracker.lastContactSide || roundTracker.releaseSide;
+						if (shooterSide && shooterSide !== rimSide) {
+							roundTracker.rimHitActive = true;
+						}
 						clearAssistChain();
 					}
 

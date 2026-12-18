@@ -1225,19 +1225,21 @@ progress.tier-progress::-moz-progress-bar {
 	gap: 0.12rem;
 	padding: 0.5rem 0.6rem;
 	border-radius: 10px;
-	background: var(--surface-muted);
-	border: 1px solid var(--border);
-	color: var(--muted);
+	background: var(--tier-bg, var(--surface-muted));
+	border: 1px solid var(--tier-border, var(--border));
+	color: var(--tier-text, var(--muted));
+	transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
 .tier-step-chip.is-unlocked {
-	color: var(--text);
+	color: var(--tier-text, var(--text));
 }
 
 .tier-step-chip.is-current {
-	background: var(--accent-soft-bg);
-	border-color: var(--accent-soft-border);
-	color: var(--accent-soft-text);
+	background: var(--tier-bg-strong, var(--tier-bg, var(--accent-soft-bg)));
+	border-color: var(--tier-border-strong, var(--tier-border, var(--accent-soft-border)));
+	color: var(--tier-text, var(--accent-soft-text));
+	box-shadow: 0 0 0 2px var(--tier-ring, rgba(249, 115, 22, 0.25));
 }
 
 .tier-step-name {
@@ -1257,10 +1259,192 @@ progress.tier-progress::-moz-progress-bar {
 	font-weight: 700;
 	padding: 0.12rem 0.48rem;
 	border-radius: 999px;
-	background: var(--accent-soft-bg);
-	color: var(--accent-soft-text);
-	border: 1px solid var(--accent-soft-border);
+	background: var(--tier-bg, var(--accent-soft-bg));
+	color: var(--tier-text, var(--accent-soft-text));
+	border: 1px solid var(--tier-border, var(--accent-soft-border));
 	white-space: nowrap;
+}
+
+/* Per-tier color tokens (Light Mode) */
+[data-tier="rookie"] {
+	--tier-bg: #f4f4f5;
+	--tier-bg-strong: #e4e4e7;
+	--tier-border: #d4d4d8;
+	--tier-border-strong: #71717a;
+	--tier-text: #52525b;
+	--tier-ring: rgba(113, 113, 122, 0.28);
+}
+
+[data-tier="iron"] {
+	--tier-bg: #f1f5f9;
+	--tier-bg-strong: #e2e8f0;
+	--tier-border: #cbd5e1;
+	--tier-border-strong: #475569;
+	--tier-text: #334155;
+	--tier-ring: rgba(71, 85, 105, 0.28);
+}
+
+[data-tier="bronze"] {
+	--tier-bg: #fef3e8;
+	--tier-bg-strong: #fde2c4;
+	--tier-border: #eab686;
+	--tier-border-strong: #b45309;
+	--tier-text: #9a3412;
+	--tier-ring: rgba(180, 83, 9, 0.28);
+}
+
+[data-tier="silver"] {
+	--tier-bg: #eef4fa;
+	--tier-bg-strong: #dce8f4;
+	--tier-border: #9fb7cf;
+	--tier-border-strong: #476885;
+	--tier-text: #334e68;
+	--tier-ring: rgba(71, 104, 133, 0.28);
+}
+
+[data-tier="gold"] {
+	--tier-bg: #fefce8;
+	--tier-bg-strong: #fef08a;
+	--tier-border: #facc15;
+	--tier-border-strong: #ca8a04;
+	--tier-text: #a16207;
+	--tier-ring: rgba(202, 138, 4, 0.3);
+}
+
+[data-tier="platinum"] {
+	--tier-bg: #f0fdfa;
+	--tier-bg-strong: #ccfbf1;
+	--tier-border: #5eead4;
+	--tier-border-strong: #0d9488;
+	--tier-text: #0f766e;
+	--tier-ring: rgba(13, 148, 136, 0.28);
+}
+
+[data-tier="diamond"] {
+	--tier-bg: #eff6ff;
+	--tier-bg-strong: #dbeafe;
+	--tier-border: #93c5fd;
+	--tier-border-strong: #2563eb;
+	--tier-text: #1d4ed8;
+	--tier-ring: rgba(37, 99, 235, 0.28);
+}
+
+[data-tier="ascendant"] {
+	--tier-bg: #ecfdf5;
+	--tier-bg-strong: #d1fae5;
+	--tier-border: #6ee7b7;
+	--tier-border-strong: #059669;
+	--tier-text: #047857;
+	--tier-ring: rgba(5, 150, 105, 0.28);
+}
+
+[data-tier="immortal"] {
+	--tier-bg: #fff1f2;
+	--tier-bg-strong: #ffe4e6;
+	--tier-border: #fda4af;
+	--tier-border-strong: #e11d48;
+	--tier-text: #be123c;
+	--tier-ring: rgba(225, 29, 72, 0.28);
+}
+
+[data-tier="master"] {
+	--tier-bg: #f5f3ff;
+	--tier-bg-strong: #ede9fe;
+	--tier-border: #c4b5fd;
+	--tier-border-strong: #7c3aed;
+	--tier-text: #6d28d9;
+	--tier-ring: rgba(124, 58, 237, 0.3);
+}
+
+/* Per-tier color tokens (Dark Mode) */
+:root[data-theme="dark"] [data-tier="rookie"] {
+	--tier-bg: rgba(161, 161, 170, 0.14);
+	--tier-bg-strong: rgba(161, 161, 170, 0.24);
+	--tier-border: rgba(161, 161, 170, 0.35);
+	--tier-border-strong: #a1a1aa;
+	--tier-text: #d4d4d8;
+	--tier-ring: rgba(161, 161, 170, 0.35);
+}
+
+:root[data-theme="dark"] [data-tier="iron"] {
+	--tier-bg: rgba(148, 163, 184, 0.15);
+	--tier-bg-strong: rgba(148, 163, 184, 0.26);
+	--tier-border: rgba(148, 163, 184, 0.38);
+	--tier-border-strong: #94a3b8;
+	--tier-text: #cbd5e1;
+	--tier-ring: rgba(148, 163, 184, 0.35);
+}
+
+:root[data-theme="dark"] [data-tier="bronze"] {
+	--tier-bg: rgba(217, 119, 6, 0.16);
+	--tier-bg-strong: rgba(217, 119, 6, 0.28);
+	--tier-border: rgba(245, 158, 11, 0.4);
+	--tier-border-strong: #f59e0b;
+	--tier-text: #fbbf24;
+	--tier-ring: rgba(245, 158, 11, 0.35);
+}
+
+:root[data-theme="dark"] [data-tier="silver"] {
+	--tier-bg: rgba(186, 210, 235, 0.16);
+	--tier-bg-strong: rgba(186, 210, 235, 0.26);
+	--tier-border: rgba(186, 210, 235, 0.42);
+	--tier-border-strong: #cbd5e1;
+	--tier-text: #e2e8f0;
+	--tier-ring: rgba(203, 213, 225, 0.35);
+}
+
+:root[data-theme="dark"] [data-tier="gold"] {
+	--tier-bg: rgba(234, 179, 8, 0.16);
+	--tier-bg-strong: rgba(234, 179, 8, 0.28);
+	--tier-border: rgba(250, 204, 21, 0.45);
+	--tier-border-strong: #facc15;
+	--tier-text: #fde047;
+	--tier-ring: rgba(250, 204, 21, 0.38);
+}
+
+:root[data-theme="dark"] [data-tier="platinum"] {
+	--tier-bg: rgba(20, 184, 166, 0.16);
+	--tier-bg-strong: rgba(20, 184, 166, 0.28);
+	--tier-border: rgba(45, 212, 191, 0.44);
+	--tier-border-strong: #2dd4bf;
+	--tier-text: #5eead4;
+	--tier-ring: rgba(45, 212, 191, 0.38);
+}
+
+:root[data-theme="dark"] [data-tier="diamond"] {
+	--tier-bg: rgba(59, 130, 246, 0.18);
+	--tier-bg-strong: rgba(59, 130, 246, 0.3);
+	--tier-border: rgba(96, 165, 250, 0.48);
+	--tier-border-strong: #60a5fa;
+	--tier-text: #93c5fd;
+	--tier-ring: rgba(96, 165, 250, 0.38);
+}
+
+:root[data-theme="dark"] [data-tier="ascendant"] {
+	--tier-bg: rgba(16, 185, 129, 0.17);
+	--tier-bg-strong: rgba(16, 185, 129, 0.29);
+	--tier-border: rgba(52, 211, 153, 0.46);
+	--tier-border-strong: #34d399;
+	--tier-text: #6ee7b7;
+	--tier-ring: rgba(52, 211, 153, 0.38);
+}
+
+:root[data-theme="dark"] [data-tier="immortal"] {
+	--tier-bg: rgba(244, 63, 94, 0.18);
+	--tier-bg-strong: rgba(244, 63, 94, 0.3);
+	--tier-border: rgba(251, 113, 133, 0.48);
+	--tier-border-strong: #fb7185;
+	--tier-text: #fda4af;
+	--tier-ring: rgba(251, 113, 133, 0.38);
+}
+
+:root[data-theme="dark"] [data-tier="master"] {
+	--tier-bg: rgba(168, 85, 247, 0.18);
+	--tier-bg-strong: rgba(168, 85, 247, 0.32);
+	--tier-border: rgba(192, 132, 252, 0.5);
+	--tier-border-strong: #c084fc;
+	--tier-text: #d8b4fe;
+	--tier-ring: rgba(192, 132, 252, 0.42);
 }
 
 .rank-wr-pill {

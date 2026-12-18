@@ -44,6 +44,13 @@ const DEFAULT_ELO_TIERS = [
 	{ minElo: 1800, name: "Master" }
 ];
 
+function setTierAttr(el, tierName) {
+	if (!el) return;
+	const slug = String(tierName || "").trim().toLowerCase();
+	if (slug && slug !== "guest") el.dataset.tier = slug;
+	else delete el.dataset.tier;
+}
+
 const CHIP_CONFIGS = {
 	chars: [
 		{ id: -1, label: "Normal" },
@@ -622,6 +629,7 @@ function renderMyProfileSummary(u) {
 	myProfileNickname.textContent = u.nickname;
 	myProfileUsername.textContent = `@${u.username}`;
 	myProfileTier.textContent = u.tier || "Iron";
+	setTierAttr(myProfileTier, u.tier || "Iron");
 	myProfileElo.textContent = `${u.elo || 1000} Elo`;
 	myProfileWins.textContent = String(u.wins | 0);
 	myProfileLosses.textContent = String(u.losses | 0);
@@ -715,6 +723,7 @@ function renderRoomsList(rooms) {
 			const tier = document.createElement("span");
 			tier.className = "tier-badge";
 			tier.textContent = `${r.hostTier} · ${r.hostElo || 1000}`;
+			setTierAttr(tier, r.hostTier);
 			title.appendChild(tier);
 		}
 
@@ -848,6 +857,7 @@ function renderFriends(data) {
 		const tier = document.createElement("span");
 		tier.className = "tier-badge";
 		tier.textContent = `${f.tier} · ${f.elo || 1000}`;
+		setTierAttr(tier, f.tier);
 		title.append(nameSpan, tier);
 
 		const sub = document.createElement("div");
@@ -912,6 +922,7 @@ function renderTiersCard(tiers, me) {
 		const isCurrent = Boolean(me && me.tier === t.name);
 		const isUnlocked = Boolean(me && myElo >= t.minElo);
 		chip.className = `tier-step-chip${isUnlocked ? " is-unlocked" : ""}${isCurrent ? " is-current" : ""}`;
+		setTierAttr(chip, t.name);
 		const nameEl = document.createElement("span");
 		nameEl.className = "tier-step-name";
 		nameEl.textContent = t.name;
@@ -942,6 +953,7 @@ async function refreshRankings() {
 		myRankNum.textContent = `#${me.rank}`;
 		myRankName.textContent = me.nickname || me.username;
 		myRankTier.textContent = me.tier;
+		setTierAttr(myRankTier, me.tier);
 		myRankRecord.textContent = `${me.wins}W-${me.losses}L · ${me.winRate}% WR`;
 		myRankElo.textContent = `${me.elo} Elo`;
 		if (me.nextTier) {
@@ -979,6 +991,7 @@ async function refreshRankings() {
 		const tier = document.createElement("span");
 		tier.className = "tier-badge";
 		tier.textContent = item.tier;
+		setTierAttr(tier, item.tier);
 		title.append(rNum, name, tier);
 
 		const sub = document.createElement("div");
@@ -1083,6 +1096,7 @@ async function openPlayerProfileModal(userId) {
 	profileNicknameEl.textContent = u.nickname;
 	profileUsernameEl.textContent = `@${u.username}`;
 	profileTierEl.textContent = u.tier || "Iron";
+	setTierAttr(profileTierEl, u.tier || "Iron");
 	profileEloEl.textContent = `${u.elo || 1000} Elo`;
 	profileRankEl.textContent = u.rank ? `#${u.rank}` : "#-";
 	profileRecordEl.textContent = `${u.wins | 0}W-${u.losses | 0}L`;
@@ -1122,6 +1136,7 @@ function openMemberActionModal(member) {
 	const handlePart = member.username ? `@${member.username}` : "Guest";
 	maSub.textContent = `${handlePart} · ${member.device === "Mobile" ? "Mobile" : "Desktop"} · ${member.rttMs || 0} ms`;
 	maTier.textContent = member.tier && member.tier !== "Guest" ? `${member.tier} · ${member.elo || 1000}` : "Guest";
+	setTierAttr(maTier, member.tier);
 
 	maProfileBtn.hidden = !member.userId;
 
@@ -2156,6 +2171,7 @@ const uiBridge = {
 			gameoverEloTier.textContent = myEloSide.tierBefore !== myEloSide.tierAfter
 				? `${myEloSide.tierBefore} → ${myEloSide.tierAfter}`
 				: myEloSide.tierAfter;
+			setTierAttr(gameoverEloTier, myEloSide.tierAfter);
 		} else {
 			gameoverEloCard.hidden = true;
 		}

@@ -261,6 +261,8 @@ const viewRoom = document.getElementById("view-room");
 const roomTitle = document.getElementById("room-title");
 const roomLeaveBtn = document.getElementById("room-leave-btn");
 const roomPinBadge = document.getElementById("room-pin-badge");
+const roomPublicBtn = document.getElementById("room-public-btn");
+const roomPrivateBtn = document.getElementById("room-private-btn");
 const copyPinBtn = document.getElementById("copy-pin-btn");
 const copyLinkBtn = document.getElementById("copy-link-btn");
 const roomInviteBtn = document.getElementById("room-invite-btn");
@@ -1294,6 +1296,7 @@ function updateRoomScreen(state) {
 	if (!state) return;
 	const isHost = Boolean(state.isHost);
 	const ranked = Boolean(state.ranked);
+	const isPrivate = Boolean(state.isPrivate);
 	const seats = state.seats || {};
 	const seatedList = [seats.redFront, seats.redBack, seats.blueFront, seats.blueBack].filter(Boolean);
 	const spectators = Array.isArray(state.spectators) ? state.spectators : [];
@@ -1304,6 +1307,15 @@ function updateRoomScreen(state) {
 	roomPinBadge.textContent = `PIN ${formatPin(state.pin)}`;
 	roomInviteBtn.hidden = !brOnline.user;
 	roomFormatBadge.textContent = state.format || (ranked ? "1v1 Ranked" : "Need Teams");
+
+	if (roomPublicBtn && roomPrivateBtn) {
+		roomPublicBtn.classList.toggle("is-active", !isPrivate);
+		roomPrivateBtn.classList.toggle("is-active", isPrivate);
+		roomPublicBtn.setAttribute("aria-pressed", !isPrivate ? "true" : "false");
+		roomPrivateBtn.setAttribute("aria-pressed", isPrivate ? "true" : "false");
+		roomPublicBtn.disabled = !isHost;
+		roomPrivateBtn.disabled = !isHost;
+	}
 
 	modeNogradeBtn.classList.toggle("is-active", !ranked);
 	modeRankedBtn.classList.toggle("is-active", ranked);
@@ -1928,6 +1940,15 @@ copyLinkBtn.addEventListener("click", () => {
 	copyText(url.toString(), copyLinkBtn, "Copy Link");
 });
 roomInviteBtn.addEventListener("click", openInviteModal);
+
+roomPublicBtn?.addEventListener("click", () => {
+	brOnline.playUiSound("toggle");
+	brOnline.setPrivate(false);
+});
+roomPrivateBtn?.addEventListener("click", () => {
+	brOnline.playUiSound("toggle");
+	brOnline.setPrivate(true);
+});
 
 modeNogradeBtn.addEventListener("click", () => {
 	brOnline.playUiSound("toggle");

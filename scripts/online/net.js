@@ -410,6 +410,10 @@ export class OnlinePeer {
 		return this._sendJson({ type: "set-ranked", ranked: Boolean(ranked) });
 	}
 
+	setPrivate(isPrivate) {
+		return this._sendJson({ type: "set-private", isPrivate: Boolean(isPrivate) });
+	}
+
 	inviteFriend(targetUserId) {
 		return this._sendJson({ type: "invite-friend", targetUserId });
 	}

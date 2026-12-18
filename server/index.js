@@ -131,7 +131,7 @@ function activeMatchCount() {
 function getRoomsList() {
 	const list = [];
 	for (const room of rooms.values()) {
-		if (!room.closed) list.push(room.getSummary());
+		if (!room.closed && !room.isPrivate) list.push(room.getSummary());
 	}
 	list.sort((a, b) => a.playerCount - b.playerCount);
 	return list;

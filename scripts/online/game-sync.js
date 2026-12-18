@@ -290,6 +290,7 @@ class BasketRandomOnline {
 		this.mySeatKey = null; // "redFront" | "redBack" | "blueFront" | "blueBack" | null
 		this.isSpectator = false;
 		this.ranked = false;
+		this.isPrivate = false;
 		this.matchFormat = "1v1";
 		this.maxPlayers = 4;
 		this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
@@ -989,6 +990,11 @@ class BasketRandomOnline {
 		this.peer.setRanked(ranked);
 	}
 
+	setPrivate(isPrivate) {
+		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
+		this.peer.setPrivate(isPrivate);
+	}
+
 	kickMember(memberId) {
 		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
 		this.peer.kickMember(memberId);
@@ -1017,6 +1023,7 @@ class BasketRandomOnline {
 		this.mySeatKey = null;
 		this.isSpectator = false;
 		this.ranked = false;
+		this.isPrivate = false;
 		this.matchFormat = "1v1";
 		this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
 		this.players = [];
@@ -1046,6 +1053,7 @@ class BasketRandomOnline {
 			pin: this.pin,
 			phase: this.phase,
 			ranked: this.ranked,
+			isPrivate: this.isPrivate,
 			format: this.matchFormat,
 			maxPlayers: this.maxPlayers,
 			seats: this.seats,
@@ -1281,6 +1289,7 @@ class BasketRandomOnline {
 			this.localRoomReady = Boolean(msg.yourReady);
 			this.pin = msg.pin || this.pin;
 			this.ranked = Boolean(msg.ranked);
+			this.isPrivate = Boolean(msg.isPrivate);
 			this.matchFormat = msg.format || null;
 			this.maxPlayers = msg.maxPlayers || (this.ranked ? 2 : 4);
 			this.seats = msg.seats || { redFront: null, redBack: null, blueFront: null, blueBack: null };
@@ -1320,6 +1329,7 @@ class BasketRandomOnline {
 			this.pendingInviteUserId = "";
 			this.mySeat = "play";
 			this.isSpectator = false;
+			this.isPrivate = false;
 			this.pin = "";
 			this.players = [null, null];
 			this.spectators = [];
@@ -1361,6 +1371,7 @@ class BasketRandomOnline {
 			this.pendingInviteUserId = "";
 			this.mySeat = "play";
 			this.isSpectator = false;
+			this.isPrivate = false;
 			this.players = [null, null];
 			this.spectators = [];
 			this.pin = "";

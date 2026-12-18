@@ -348,6 +348,10 @@ window.addEventListener("keydown", function(e) {
 			<div class="room-topbar card">
 				<h2 id="room-title" class="room-title">Host's Room</h2>
 				<div class="room-pin-group">
+					<div class="mode-toggle" role="group" aria-label="Room Visibility">
+						<button type="button" id="room-public-btn" class="chip-btn is-active" aria-pressed="true">Public</button>
+						<button type="button" id="room-private-btn" class="chip-btn" aria-pressed="false">Private</button>
+					</div>
 					<span id="room-pin-badge" class="pin-badge">PIN 000 000</span>
 					<button type="button" id="copy-pin-btn" class="btn-outline btn-xs">Copy PIN</button>
 					<button type="button" id="copy-link-btn" class="btn-outline btn-xs">Copy Link</button>

@@ -144,6 +144,7 @@ class GameRoom {
 		this.closed = false;
 
 		this.ranked = false;
+		this.isPrivate = false;
 		this.customSettings = sanitizeSettings(DEFAULT_SETTINGS);
 		this.swapTeams = false; // false: Red=Left, Blue=Right; true: Blue=Left, Red=Right
 		this.redOrderFlipped = false;
@@ -376,6 +377,7 @@ class GameRoom {
 			maxPlayers: this.getMaxPlayers(),
 			format: this.getMatchFormat() || (this.ranked ? "1v1" : "Open"),
 			ranked: this.ranked,
+			isPrivate: this.isPrivate,
 			spectatorCount: this.getSpectators().length,
 			maxSpectators: MAX_SPECTATORS,
 			status: this.phase,
@@ -674,6 +676,15 @@ class GameRoom {
 		this.onStateChange?.();
 	}
 
+	setPrivate(ws, nextPrivate) {
+		if (this.closed || ws !== this.hostWs || (this.phase !== "waiting" && this.phase !== "room" && this.phase !== "gameover")) return;
+		const wantPrivate = Boolean(nextPrivate);
+		if (wantPrivate === this.isPrivate) return;
+		this.isPrivate = wantPrivate;
+		this._broadcastRoomState();
+		this.onStateChange?.();
+	}
+
 	_sendJson(ws, obj) {
 		if (!ws || ws.readyState !== 1) return;
 		try {
@@ -740,6 +751,7 @@ class GameRoom {
 				yourSeatKey,
 				yourReady: Boolean(member.ready || isHost),
 				ranked: this.ranked,
+				isPrivate: this.isPrivate,
 				format,
 				maxPlayers: this.getMaxPlayers(),
 				seats: seatsOut,
@@ -824,6 +836,11 @@ class GameRoom {
 
 		if (msg.type === "set-ranked" && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			this.setRanked(ws, Boolean(msg.ranked));
+			return;
+		}
+
+		if (msg.type === "set-private" && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
+			this.setPrivate(ws, Boolean(msg.isPrivate));
 			return;
 		}
 

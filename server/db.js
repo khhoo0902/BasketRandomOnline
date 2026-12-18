@@ -10,7 +10,13 @@ const scryptAsync = util.promisify(crypto.scrypt);
 const DEFAULT_DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "db.json");
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MATCHES = 2000;
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
+const TEMP_USERNAMES_TO_REMOVE = new Set([
+	"tester_host",
+	"tester_p2",
+	"muse_test_p1",
+	"muse_test_p2"
+]);
 const DEFAULT_ELO = 1000;
 const ELO_FLOOR = 100;
 
@@ -242,7 +248,7 @@ class JsonStore {
 				this.data.matches = Array.isArray(parsed.matches) ? parsed.matches : [];
 			}
 			if (this.data.schemaVersion !== SCHEMA_VERSION) {
-				this._migrateToV2();
+				this._migrateSchema();
 			} else {
 				for (const user of Object.values(this.data.users)) {
 					if (!Number.isFinite(user.elo)) user.elo = DEFAULT_ELO;
@@ -257,8 +263,37 @@ class JsonStore {
 		}
 	}
 
-	_migrateToV2() {
-		console.log(`[DB] Resetting Elo, stats & match history for schema v${SCHEMA_VERSION}`);
+	_migrateSchema() {
+		const removedIds = new Set();
+		for (const [id, user] of Object.entries(this.data.users)) {
+			const lower = String(user?.usernameLower || user?.username || "").trim().toLowerCase();
+			if (TEMP_USERNAMES_TO_REMOVE.has(lower)) {
+				removedIds.add(id);
+				delete this.data.users[id];
+			}
+		}
+
+		if (removedIds.size > 0) {
+			for (const [token, sess] of Object.entries(this.data.sessions)) {
+				if (sess && removedIds.has(sess.userId)) {
+					delete this.data.sessions[token];
+				}
+			}
+			for (const user of Object.values(this.data.users)) {
+				if (Array.isArray(user.friends)) {
+					user.friends = user.friends.filter((id) => !removedIds.has(id));
+				}
+				if (Array.isArray(user.friendRequestsIn)) {
+					user.friendRequestsIn = user.friendRequestsIn.filter((id) => !removedIds.has(id));
+				}
+				if (Array.isArray(user.friendRequestsOut)) {
+					user.friendRequestsOut = user.friendRequestsOut.filter((id) => !removedIds.has(id));
+				}
+			}
+		}
+
+		const remainingCount = Object.keys(this.data.users).length;
+		console.log(`[DB] Schema v${SCHEMA_VERSION} migration: removed ${removedIds.size} temp account(s); resetting Elo, stats & match history for ${remainingCount} user(s)`);
 		this.data.schemaVersion = SCHEMA_VERSION;
 		for (const user of Object.values(this.data.users)) {
 			user.elo = DEFAULT_ELO;

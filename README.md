@@ -1,5 +1,7 @@
 # Basket Random Online
 
+**!!! NOT PROFITED & NOT FOR COMMERCIAL USES !!!**
+
 Real-time online multiplayer host for Basket Random.
 
 **Play online:** [https://khhoo0902.github.io/BasketRandomOnline/](https://khhoo0902.github.io/BasketRandomOnline/)

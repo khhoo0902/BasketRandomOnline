@@ -285,7 +285,7 @@ class JsonStore {
 		this._saveTimer = setTimeout(() => {
 			this._saveTimer = null;
 			this._flushAsync();
-		}, 50);
+		}, 500);
 		if (typeof this._saveTimer.unref === "function") {
 			this._saveTimer.unref();
 		}

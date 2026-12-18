@@ -168,8 +168,10 @@ class GameRoom {
 		this.matchOverSent = false;
 		this.goalTimerStartMs = 0;
 		this.pendingNextRound = false;
-		this.roundTicks = 0;
 		this.halftimeFreezeUntilMs = 0;
+		this._cachedSides = null;
+		this._anyAway = false;
+		this._inputsDirty = true;
 
 		this.loopTimer = null;
 		this.loopRunning = false;
@@ -749,9 +751,11 @@ class GameRoom {
 		}
 	}
 
-	_syncInputs() {
+	_syncInputs(force = false) {
 		if (!this.headlessGame) return;
-		const sides = this._getSidesMap();
+		if (!force && !this._inputsDirty) return;
+		this._inputsDirty = false;
+		const sides = this._cachedSides || this._getSidesMap();
 		const rightFront = Boolean(sides.rightFrontM?.jump);
 		const rightBack = Boolean(sides.rightBackM?.jump);
 		const leftFront = Boolean(sides.leftFrontM?.jump);
@@ -786,7 +790,7 @@ class GameRoom {
 
 		if (msgType === MSG_INPUT && buf.byteLength >= 8) {
 			if (this.phase !== "playing" || member.seat !== "play" || !this.getSeatKey(member)) return;
-			if (this.getSeatedPlayers().some((p) => p.away)) return;
+			if (this._anyAway) return;
 
 			const pkt = decodeInputBuffer(buf);
 			if (!pkt) return;
@@ -794,6 +798,7 @@ class GameRoom {
 			if (member.seq === -1 || (diff > 0 && diff < 32768) || diff === 0) {
 				member.seq = pkt.seq;
 				member.jump = pkt.pressed;
+				this._inputsDirty = true;
 			}
 			this._syncInputs();
 		}
@@ -827,7 +832,7 @@ class GameRoom {
 			return;
 		}
 
-		if ((msg.type === "kick-member" || msg.type === "kick-guest") && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
+		if (msg.type === "kick-member" && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			let target = null;
 			if (msg.memberId) {
 				for (const m of this.members.values()) {
@@ -989,9 +994,10 @@ class GameRoom {
 			const seated = this.getSeatedPlayers();
 			const awayNames = seated.filter((p) => p.away).map((p) => p.meta.name);
 			const paused = awayNames.length > 0;
+			this._anyAway = paused;
 			if (paused) {
 				for (const p of seated) p.jump = false;
-				this._syncInputs();
+				this._syncInputs(true);
 			}
 			this.headlessGame?.setPaused(paused);
 			this._broadcastJson({
@@ -1029,28 +1035,6 @@ class GameRoom {
 			}
 		}
 		this._updatePhaseFromSlots();
-		this._broadcastRoomState();
-		this.onStateChange?.();
-	}
-
-	_returnAllToRoom() {
-		this._stopLoop();
-		this._destroyHeadless();
-		this.phase = "room";
-		this.pendingFlipSide = null;
-		this.halftimeSwapped = false;
-		this.pendingHalftimeSwap = false;
-		this.halftimeFreezeUntilMs = 0;
-		for (const m of this.members.values()) {
-			m.inGameover = false;
-			m.ready = m.seat === "play" && m.ws === this.hostWs;
-			m.rematchReady = false;
-			m.away = false;
-			m.jump = false;
-			m.seq = -1;
-		}
-		this._updatePhaseFromSlots();
-		this._broadcastJson({ type: "back-to-room" });
 		this._broadcastRoomState();
 		this.onStateChange?.();
 	}
@@ -1151,7 +1135,9 @@ class GameRoom {
 				m.jump = false;
 				m.seq = -1;
 			}
-			this._syncInputs();
+			this._anyAway = false;
+			this._cachedSides = this._getSidesMap();
+			this._syncInputs(true);
 			this.headlessGame.setPaused(false);
 
 			this.prevP1Score = 0;
@@ -1181,8 +1167,10 @@ class GameRoom {
 		this.matchOverSent = false;
 		this.goalTimerStartMs = 0;
 		this.pendingNextRound = false;
-		this.roundTicks = 0;
 		this.halftimeFreezeUntilMs = 0;
+		this._cachedSides = null;
+		this._anyAway = false;
+		this._inputsDirty = true;
 
 		const seed = (Math.random() * 0xffffffff) >>> 0;
 		const roundConfig = this._rollRoundConfig(resetScores);
@@ -1224,6 +1212,8 @@ class GameRoom {
 		}
 
 		const sides = this._getSidesMap();
+		this._cachedSides = sides;
+		this._inputsDirty = true;
 		const scores = resetScores ? { p1Score: 0, p2Score: 0 } : { p1Score: this.prevP1Score, p2Score: this.prevP2Score };
 		const whoToPlayerId = {
 			0: sides.rightFrontM?.id || "right",
@@ -1324,14 +1314,20 @@ class GameRoom {
 
 			try {
 				const now = performance.now();
-				const anyAway = this.getSeatedPlayers().some((p) => p.away);
+				const anyAway = this._anyAway;
 				if (this.halftimeFreezeUntilMs > 0 && now >= this.halftimeFreezeUntilMs) {
 					this.halftimeFreezeUntilMs = 0;
 				}
 				const halftimeFrozen = this.halftimeFreezeUntilMs > 0 && this.roundTicks >= 2 && now < this.halftimeFreezeUntilMs;
 				if (halftimeFrozen) {
-					for (const p of this.getSeatedPlayers()) p.jump = false;
-					this._syncInputs();
+					const s = this._cachedSides;
+					if (s) {
+						if (s.rightFrontM) s.rightFrontM.jump = false;
+						if (s.rightBackM) s.rightBackM.jump = false;
+						if (s.leftFrontM) s.leftFrontM.jump = false;
+						if (s.leftBackM) s.leftBackM.jump = false;
+					}
+					this._syncInputs(true);
 				}
 				if (!anyAway && !halftimeFrozen) {
 					this._syncInputs();
@@ -1604,6 +1600,8 @@ class GameRoom {
 		if (wasPlaying || wasGameover) {
 			this._stopLoop();
 			this._destroyHeadless();
+			this._anyAway = false;
+			this._cachedSides = null;
 		}
 
 		this.seats[seatKey] = null;

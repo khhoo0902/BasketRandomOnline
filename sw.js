@@ -1,4 +1,16 @@
-const CACHE_NAME = "br-online-v40";
+const CACHE_NAME = "br-online-v41";
+
+function isStaticAsset(pathname) {
+	return (
+		pathname.includes("/images/") ||
+		pathname.includes("/media/") ||
+		pathname.includes("/icons/") ||
+		pathname.endsWith("/box2d.wasm") ||
+		pathname.endsWith("/box2d.wasm.js") ||
+		pathname.endsWith("/scripts/c3runtime.js") ||
+		pathname.endsWith("/data.json")
+	);
+}
 
 self.addEventListener("install", (event) => {
 	event.waitUntil(self.skipWaiting());
@@ -20,6 +32,22 @@ self.addEventListener("fetch", (event) => {
 	const url = new URL(req.url);
 	if (url.origin !== self.location.origin) return;
 	if (url.pathname.includes("/api/") || url.pathname.endsWith("/ws") || url.pathname.endsWith("/health")) {
+		return;
+	}
+
+	if (isStaticAsset(url.pathname)) {
+		event.respondWith(
+			(async () => {
+				const cached = await caches.match(req);
+				if (cached) return cached;
+				const res = await fetch(req);
+				if (res && res.ok && res.type === "basic") {
+					const cache = await caches.open(CACHE_NAME);
+					cache.put(req, res.clone()).catch(() => {});
+				}
+				return res;
+			})()
+		);
 		return;
 	}
 

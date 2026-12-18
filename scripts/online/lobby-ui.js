@@ -1514,9 +1514,9 @@ function updateNameTags({ coords, emoteCoords, charNames, yourCharIndices, mySid
 				emEl.textContent = "";
 				emEl.appendChild(createEmoteNode(emData.emoji));
 			}
-			emEl.hidden = false;
+			if (emEl.hidden) emEl.hidden = false;
 			positionAboveHead(emEl, Math.max(24, Math.min(vw - 24, ec.x)), Math.max(44, Math.min(vh - 40, ec.y)));
-		} else if (emEl) {
+		} else if (emEl && !emEl.hidden) {
 			emEl.hidden = true;
 		}
 	}

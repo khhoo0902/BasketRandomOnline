@@ -3017,11 +3017,9 @@ dialog[open]:has(.modal-wide) {
 	width: clamp(36px, 4.4vw, 46px);
 	height: clamp(36px, 4.4vw, 46px);
 	border-radius: 50%;
-	background: rgba(15, 23, 42, 0.72);
+	background: rgba(15, 23, 42, 0.84);
 	border: 1px solid rgba(255, 255, 255, 0.22);
-	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-	backdrop-filter: blur(6px);
-	-webkit-backdrop-filter: blur(6px);
+	box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
 	will-change: transform;
 	animation: spectatorReactionSway var(--sway-dur, 1.3s) ease-in-out infinite alternate;
 }

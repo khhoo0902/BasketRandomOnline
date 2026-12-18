@@ -8,7 +8,7 @@ const { monitorEventLoopDelay } = require("perf_hooks");
 const { WebSocketServer } = require("ws");
 const { JsonStore, sanitizeNickname } = require("./db");
 const { GameRoom, MAX_SPECTATORS } = require("./room");
-const { getHeadlessPoolStats, destroyHeadlessPool } = require("./c3-headless");
+const { acquireHeadlessGame, releaseHeadlessGame, getHeadlessPoolStats, destroyHeadlessPool } = require("./c3-headless");
 const { MSG_PING, MSG_PONG, decodePingClientRtt } = require("./protocol");
 
 const elDelay = monitorEventLoopDelay({ resolution: 20 });
@@ -905,4 +905,11 @@ process.on("SIGTERM", gracefulShutdown);
 
 server.listen(PORT, HOST, () => {
 	console.log(`[BasketRandomServer] Listening on http://${HOST}:${PORT} (WS /ws)`);
+	// Pre-warm 1 headless runtime in background so the first match starts without cold-boot delay
+	acquireHeadlessGame(ROOT_DIR)
+		.then((g) => {
+			if (shuttingDown) g.destroy();
+			else releaseHeadlessGame(g);
+		})
+		.catch((err) => console.warn("[BasketRandomServer] Headless pre-warm skipped:", err.message));
 });

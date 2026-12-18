@@ -1166,7 +1166,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							const dvAll = Math.hypot(bvx - roundTracker.prevBallVx, bvy - roundTracker.prevBallVy);
 							if (dvAll >= 16) {
 								const allWhos = [0, 2, 3, 4];
-								let bestContactDist = 24;
+								let bestContactDistSq = 24 * 24;
 								let bestContactWho = -1;
 								for (let ci = 0; ci < 4; ci++) {
 									for (const pIdx of [ci, 4 + ci]) {
@@ -1176,9 +1176,11 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 											cachedRefs.parts[pIdx] = inst;
 										}
 										if (isInstAlive(inst)) {
-											const dist = Math.hypot(inst.x - bx, inst.y - by);
-											if (dist <= bestContactDist) {
-												bestContactDist = dist;
+											const dx = inst.x - bx;
+											const dy = inst.y - by;
+											const distSq = dx * dx + dy * dy;
+											if (distSq <= bestContactDistSq) {
+												bestContactDistSq = distSq;
 												bestContactWho = allWhos[ci];
 											}
 										}
@@ -1210,7 +1212,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 								const defSide = roundTracker.lastEstablishedSide === "left" ? "right" : "left";
 								const defIndices = defSide === "right" ? [0, 1] : [2, 3];
 								const defWhos = defSide === "right" ? [0, 2] : [3, 4];
-								let bestDist = 22;
+								let bestDistSq = 22 * 22;
 								let bestWho = -1;
 								for (let di = 0; di < 2; di++) {
 									const bIdx = defIndices[di];
@@ -1222,9 +1224,11 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 											cachedRefs.parts[pIdx] = inst;
 										}
 										if (isInstAlive(inst)) {
-											const dist = Math.hypot(inst.x - bx, inst.y - by);
-											if (dist <= bestDist) {
-												bestDist = dist;
+											const dx = inst.x - bx;
+											const dy = inst.y - by;
+											const distSq = dx * dx + dy * dy;
+											if (distSq <= bestDistSq) {
+												bestDistSq = distSq;
 												bestWho = defWhos[di];
 											}
 										}

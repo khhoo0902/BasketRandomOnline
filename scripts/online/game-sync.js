@@ -298,7 +298,6 @@ class BasketRandomOnline {
 		this.maxSpectators = 6;
 		this.canStartMatch = false;
 		this.hostMeta = null;
-		this.guestMeta = null;
 		this.hostSide = "right";
 		this.mySide = "right"; // "left" | "right" | "spectator"
 		this.yourCharIndices = [];
@@ -316,17 +315,17 @@ class BasketRandomOnline {
 			hoops: [-1, 0, 1, 2]
 		};
 		this.localRoomReady = false;
-		this.remoteRoomReady = false;
-		this.remoteHelloReceived = false;
 		this.localRematchReady = false;
-		this.remoteRematchReady = false;
 		this.rematchDisabled = false;
 		this.rematchReadyCount = 0;
 		this.rematchTotalCount = 2;
 		this.myRttMs = 0;
 		this.oppRttMs = 0;
 		this.packetLossPct = 0;
-		this._lossSamples = [];
+		this._lossRingT = new Float64Array(256);
+		this._lossRingLost = new Uint8Array(256);
+		this._lossRingHead = 0;
+		this._lossRingCount = 0;
 
 		// Game volume (persisted, default 50%)
 		const savedVol = parseFloat(this._readStorage(VOLUME_STORAGE_KEY, "0.5"));
@@ -509,14 +508,20 @@ class BasketRandomOnline {
 
 	_recomputePacketLoss(now) {
 		const cutoff = now - 3000;
-		while (this._lossSamples.length > 0 && this._lossSamples[0].t < cutoff) {
-			this._lossSamples.shift();
+		const ringT = this._lossRingT;
+		const ringLost = this._lossRingLost;
+		let head = this._lossRingHead;
+		let count = this._lossRingCount;
+		while (count > 0 && ringT[head] < cutoff) {
+			head = (head + 1) & 255;
+			count--;
 		}
-		let rx = 0;
+		this._lossRingHead = head;
+		this._lossRingCount = count;
+		let rx = count;
 		let lost = 0;
-		for (let i = 0; i < this._lossSamples.length; i++) {
-			rx += this._lossSamples[i].rx;
-			lost += this._lossSamples[i].lost;
+		for (let i = 0; i < count; i++) {
+			lost += ringLost[(head + i) & 255];
 		}
 		if (
 			this.phase === "playing" &&
@@ -998,11 +1003,6 @@ class BasketRandomOnline {
 		this.peer.updateRoomSettings(nextSettings);
 	}
 
-	kickGuest() {
-		if (!this.isHost || this.phase !== "room") return;
-		this.peer.kickGuest();
-	}
-
 	leaveLobbyOrMatch() {
 		this.wantAutoFullscreen = false;
 		this.exitFullscreen();
@@ -1024,7 +1024,6 @@ class BasketRandomOnline {
 		this.canStartMatch = false;
 		this.pin = "";
 		this.hostMeta = null;
-		this.guestMeta = null;
 		this.phase = "lobby";
 		this.localAway = false;
 		this.remoteAway = false;
@@ -1055,10 +1054,7 @@ class BasketRandomOnline {
 			maxSpectators: this.maxSpectators,
 			canStart: this.canStartMatch,
 			host: this.hostMeta,
-			guest: this.guestMeta,
 			hostReady: true,
-			guestReady: this.remoteRoomReady,
-			remoteJoined: this.remoteHelloReceived,
 			settings: this.roomSettings,
 			rttMs: this.myRttMs
 		};
@@ -1184,7 +1180,8 @@ class BasketRandomOnline {
 		this._controlledSkinNames?.clear();
 		this._controlledArmNames?.clear();
 		this._glowBlinkStartMs = 0;
-		this._lossSamples.length = 0;
+		this._lossRingHead = 0;
+		this._lossRingCount = 0;
 		this.packetLossPct = 0;
 		this.snapshots.length = 0;
 		this.snapshotPoolIdx = 0;
@@ -1197,10 +1194,7 @@ class BasketRandomOnline {
 		this.lastStepMs = 0;
 		this.clientGroupsLockedForRound = -1;
 		this.localRoomReady = false;
-		this.remoteRoomReady = false;
-		this.remoteHelloReceived = false;
 		this.localRematchReady = false;
-		this.remoteRematchReady = false;
 		this.rematchDisabled = false;
 		this.localAway = false;
 		this.remoteAway = false;
@@ -1296,9 +1290,6 @@ class BasketRandomOnline {
 			this.canStartMatch = Boolean(msg.canStart);
 			this.hostMeta = [...this.players, ...this.spectators].find((p) => p?.isHost) || this.players[0] || null;
 			this.hostName = msg.hostName || this.hostMeta?.name || this.hostName || "Host";
-			this.guestMeta = this.players.find((p) => p && p !== this.hostMeta) || null;
-			this.remoteHelloReceived = Boolean(this.matchFormat);
-			this.remoteRoomReady = this.canStartMatch;
 			if (msg.settings) this.roomSettings = msg.settings;
 			this.winScore = this.roomSettings?.winScore || 5;
 
@@ -1333,33 +1324,10 @@ class BasketRandomOnline {
 			this.players = [null, null];
 			this.spectators = [];
 			this.hostMeta = null;
-			this.guestMeta = null;
 			this.phase = "lobby";
 			this._applyLobbyPause();
 			this.ui?.enterLobby?.();
 			this.ui?.showError?.(reason || "You were removed by the host.");
-		};
-
-		this.peer.onGuestLeft = (reason) => {
-			this.startingMatch = false;
-			this.ui?.setStartingMatch?.(false);
-			if (this.phase === "playing" || this.phase === "gameover") {
-				this._clearMatchBuffers();
-				this.guestMeta = null;
-				this.remoteHelloReceived = false;
-				this.phase = "room";
-				this.ui?.setTabPause?.(false);
-				this.ui?.hideNameTags?.();
-				this.ui?.hideHalftimeNotice?.();
-				this._applyLobbyPause();
-				this.ui?.enterRoom?.(this.getRoomState());
-				this.ui?.showToast?.(reason || "Opponent left the room.", "info");
-			} else {
-				this.guestMeta = null;
-				this.remoteHelloReceived = false;
-				this.remoteRoomReady = false;
-				this.ui?.updateRoom?.(this.getRoomState());
-			}
 		};
 
 		this.peer.onNotice = (msg) => {
@@ -1512,7 +1480,6 @@ class BasketRandomOnline {
 				this.spectators = [];
 				this.pin = "";
 				this.hostMeta = null;
-				this.guestMeta = null;
 				this.phase = "lobby";
 				this.ui?.setTabPause?.(false);
 				this.ui?.hideNameTags?.();
@@ -1589,9 +1556,7 @@ class BasketRandomOnline {
 		this.appliedBallZMode = 5;
 		this.goalPlayedForRound = -1;
 		this.localRoomReady = false;
-		this.remoteRoomReady = false;
 		this.localRematchReady = false;
-		this.remoteRematchReady = false;
 		this.rematchDisabled = false;
 		this.pauseSavedTimeScale = 1;
 		this.localAway = this.isSpectator ? false : document.visibilityState !== "visible";
@@ -1765,8 +1730,6 @@ class BasketRandomOnline {
 		this._tickClientRender(runtime, now);
 	}
 
-	onPostTick() {}
-
 	onAfterRender() {
 		if (this.phase !== "playing" || !this.runtime || this.waitingForLayoutStart) {
 			this.ui?.hideNameTags?.();
@@ -1776,8 +1739,12 @@ class BasketRandomOnline {
 		const fallbackLayer = this.runtime.layout?.getLayer(0) || null;
 		const coords = this._nameTagCoords;
 		const emoteCoords = this._emoteCoords;
+		const now = performance.now();
 
 		for (let i = 0; i < 4; i++) {
+			if (this.activeEmotes[i] && now > this.activeEmotes[i].expiresAt) {
+				this.activeEmotes[i] = null;
+			}
 			const bodyInst = isInstAlive(refs.parts[i]) ? refs.parts[i] : null;
 			const headInst = isInstAlive(refs.parts[4 + i]) ? refs.parts[4 + i] : bodyInst;
 			const layer = bodyInst?.layer || headInst?.layer || fallbackLayer;
@@ -1800,7 +1767,7 @@ class BasketRandomOnline {
 				c.valid = false;
 			}
 
-			if (headInst) {
+			if (this.activeEmotes[i] && headInst) {
 				const hbb = headInst.getBoundingBox();
 				const [ex, ey] = layer.layerToCssPx((hbb.left + hbb.right) * 0.5, hbb.top - 6);
 				if (Number.isFinite(ex) && Number.isFinite(ey)) {
@@ -1812,13 +1779,6 @@ class BasketRandomOnline {
 				}
 			} else {
 				ec.valid = false;
-			}
-		}
-
-		const now = performance.now();
-		for (let i = 0; i < 4; i++) {
-			if (this.activeEmotes[i] && now > this.activeEmotes[i].expiresAt) {
-				this.activeEmotes[i] = null;
 			}
 		}
 
@@ -1874,10 +1834,18 @@ class BasketRandomOnline {
 		if (delta === 0) return;
 		if (delta < 32768) {
 			const lost = delta > 1 ? Math.min(60, delta - 1) : 0;
-			this._lossSamples.push({ t: now, rx: 1, lost });
+			const tail = (this._lossRingHead + this._lossRingCount) & 255;
+			this._lossRingT[tail] = now;
+			this._lossRingLost[tail] = lost;
+			if (this._lossRingCount < 256) {
+				this._lossRingCount++;
+			} else {
+				this._lossRingHead = (this._lossRingHead + 1) & 255;
+			}
 			const cutoff = now - 3000;
-			while (this._lossSamples.length > 0 && this._lossSamples[0].t < cutoff) {
-				this._lossSamples.shift();
+			while (this._lossRingCount > 0 && this._lossRingT[this._lossRingHead] < cutoff) {
+				this._lossRingHead = (this._lossRingHead + 1) & 255;
+				this._lossRingCount--;
 			}
 			if (buf.length >= 15) buf.shift();
 			buf.push(snap);
@@ -2103,7 +2071,6 @@ class BasketRandomOnline {
 		this.localAway = false;
 		this.remoteAway = false;
 		this.localRematchReady = false;
-		this.remoteRematchReady = false;
 		this.rematchDisabled = false;
 		this.rematchReadyCount = 0;
 		this.rematchTotalCount = Math.max(2, this.players.length);

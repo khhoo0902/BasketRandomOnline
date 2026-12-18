@@ -147,7 +147,6 @@ export class OnlinePeer {
 		this.onRoomState = null;
 		this.onMatchInvite = null;
 		this.onKicked = null;
-		this.onGuestLeft = null;
 		this.onNotice = null;
 		this.onLatencySync = null;
 		this.onEmote = null;
@@ -251,10 +250,6 @@ export class OnlinePeer {
 				this.role = null;
 				this.pin = "";
 				this.onKicked?.(msg.reason || "You were removed from the room.");
-				return;
-			}
-			if (msg.type === "guest-left") {
-				this.onGuestLeft?.(msg.reason || "Opponent left the room.");
 				return;
 			}
 			if (msg.type === "latency-sync") {
@@ -427,10 +422,6 @@ export class OnlinePeer {
 
 	kickMember(memberId) {
 		return this._sendJson({ type: "kick-member", memberId });
-	}
-
-	kickGuest() {
-		return this._sendJson({ type: "kick-guest" });
 	}
 
 	updateRoomSettings(settings) {

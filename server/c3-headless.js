@@ -295,14 +295,25 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		releasePlayerId: null,
 		lastContactSide: null,
 		lastContactPlayerId: null,
+		lastContactX: null,
+		lastContactWasDeflection: false,
 		rimHitActive: false,
 		shotBlockedThisFlight: false,
+		flightBlock: null,
 		prevBallVx: 0,
 		prevBallVy: 0,
 		hasPrevBallVel: false,
 		goalRecorded: false,
 		oobRecorded: false
 	};
+
+	function clearAssistChain() {
+		roundTracker.possSide = null;
+		roundTracker.possWhos = new Set();
+		roundTracker.possPrevWho = -1;
+		roundTracker.possPrevPid = null;
+		roundTracker.possLastOtherPid = null;
+	}
 
 	function resetRoundTracker(resetMatchTotals) {
 		if (resetMatchTotals) {
@@ -320,18 +331,17 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		roundTracker.lastEstablishedSide = null;
 		roundTracker.lastEstablishedPlayerId = null;
 		roundTracker.pendingSteal = null;
-		roundTracker.possSide = null;
-		roundTracker.possWhos = new Set();
-		roundTracker.possPrevWho = -1;
-		roundTracker.possPrevPid = null;
-		roundTracker.possLastOtherPid = null;
+		clearAssistChain();
 		roundTracker.releaseX = null;
 		roundTracker.releaseSide = null;
 		roundTracker.releasePlayerId = null;
 		roundTracker.lastContactSide = null;
 		roundTracker.lastContactPlayerId = null;
+		roundTracker.lastContactX = null;
+		roundTracker.lastContactWasDeflection = false;
 		roundTracker.rimHitActive = false;
 		roundTracker.shotBlockedThisFlight = false;
+		roundTracker.flightBlock = null;
 		roundTracker.prevBallVx = 0;
 		roundTracker.prevBallVy = 0;
 		roundTracker.hasPrevBallVel = false;
@@ -1004,41 +1014,53 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					const bvx = bVel[0] || 0;
 					const bvy = bVel[1] || 0;
 
+					const isBallHeld = who === 0 || who === 2 || who === 3 || who === 4;
+					const curTickSide = isBallHeld ? whoToSide(who) : null;
+
+					// Pending steal only counts down while the stealing team actively holds the ball continuously for 1s
 					if (roundTracker.pendingSteal) {
-						roundTracker.pendingSteal.ticksRemaining--;
-						if (roundTracker.pendingSteal.ticksRemaining <= 0) {
-							const ps = roundTracker.pendingSteal;
-							matchStats[ps.thiefSide].steals++;
-							ensurePlayerStats(ps.thiefPid).steals++;
-							matchStats[ps.victimSide].turnovers++;
-							ensurePlayerStats(ps.victimPid).turnovers++;
+						if (curTickSide !== roundTracker.pendingSteal.thiefSide) {
 							roundTracker.pendingSteal = null;
+						} else {
+							roundTracker.pendingSteal.ticksRemaining--;
+							if (roundTracker.pendingSteal.ticksRemaining <= 0) {
+								const ps = roundTracker.pendingSteal;
+								matchStats[ps.thiefSide].steals++;
+								ensurePlayerStats(ps.thiefPid).steals++;
+								matchStats[ps.victimSide].turnovers++;
+								ensurePlayerStats(ps.victimPid).turnovers++;
+								roundTracker.pendingSteal = null;
+							}
 						}
 					}
 
-					// Rim hit detection: bellsoc (256) or metal (8) near hoop height (y < 112)
-					if ((soundBitsThisTick & 256) || ((soundBitsThisTick & 8) && by < 112)) {
+					// Rim hit detection: bellsoc (256) or metal (8) near hoop height (y < 112), only when ball is free in flight
+					if (!isBallHeld && ((soundBitsThisTick & 256) || ((soundBitsThisTick & 8) && by < 112))) {
 						roundTracker.rimHitActive = true;
+						clearAssistChain();
 					}
 
-					if (who === 0 || who === 2 || who === 3 || who === 4) {
+					if (isBallHeld) {
 						const newSide = whoToSide(who);
 						const newPid = whoToPlayerId(who);
 						if (who !== roundTracker.curWho) {
-							const wasFree = roundTracker.curWho === -1 && roundTracker.ballFreeTicks >= 2;
+							const prevWho = roundTracker.curWho;
+							const prevHeldSide = prevWho >= 0 ? whoToSide(prevWho) : null;
+							const prevHeldPid = prevWho >= 0 ? whoToPlayerId(prevWho) : null;
+							const rippedFromHands = Boolean(prevHeldSide && prevHeldSide !== newSide && !roundTracker.ballHitGround);
+							const wasFree = prevWho === -1 && roundTracker.ballFreeTicks >= 2;
 							const blockerPartIdx = who === 0 ? 0 : (who === 2 ? 1 : (who === 3 ? 2 : 3));
 							const blockerBody = cachedRefs.parts[blockerPartIdx];
 							const isAirborne = !roundTracker.ballHitGround && (by < 138 || (isInstAlive(blockerBody) && blockerBody.y < 122));
 
 							let wasRimRebound = false;
+							let wasCatchBlock = false;
 							if (roundTracker.rimHitActive) {
 								wasRimRebound = true;
 								matchStats[newSide].rebounds++;
 								ensurePlayerStats(newPid).rebounds++;
 								roundTracker.rimHitActive = false;
-								if (roundTracker.pendingSteal && roundTracker.pendingSteal.thiefSide !== newSide) {
-									roundTracker.pendingSteal = null;
-								}
+								roundTracker.flightBlock = null;
 								roundTracker.lastEstablishedWho = who;
 								roundTracker.lastEstablishedSide = newSide;
 								roundTracker.lastEstablishedPlayerId = newPid;
@@ -1049,51 +1071,48 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 								wasFree &&
 								isAirborne
 							) {
+								wasCatchBlock = true;
 								roundTracker.shotBlockedThisFlight = true;
+								roundTracker.flightBlock = { side: newSide, pid: newPid };
 								matchStats[newSide].blocks++;
 								ensurePlayerStats(newPid).blocks++;
-								if (roundTracker.pendingSteal && roundTracker.pendingSteal.thiefSide !== newSide) {
-									roundTracker.pendingSteal = null;
-								}
 								roundTracker.lastEstablishedWho = who;
 								roundTracker.lastEstablishedSide = newSide;
 								roundTracker.lastEstablishedPlayerId = newPid;
-							} else if (
-								roundTracker.lastEstablishedSide &&
-								roundTracker.lastEstablishedSide !== newSide
-							) {
-								if (roundTracker.pendingSteal && roundTracker.pendingSteal.thiefSide !== newSide) {
-									roundTracker.pendingSteal = null;
-								} else if (!roundTracker.pendingSteal) {
-									roundTracker.pendingSteal = {
-										thiefPid: newPid,
-										thiefSide: newSide,
-										victimPid: roundTracker.lastEstablishedPlayerId || roundTracker.lastEstablishedSide,
-										victimSide: roundTracker.lastEstablishedSide,
-										ticksRemaining: 60
-									};
-								}
+							} else if (rippedFromHands) {
+								roundTracker.flightBlock = null;
+								roundTracker.pendingSteal = {
+									thiefPid: newPid,
+									thiefSide: newSide,
+									victimPid: prevHeldPid || prevHeldSide,
+									victimSide: prevHeldSide,
+									ticksRemaining: 60
+								};
 								roundTracker.lastEstablishedWho = who;
 								roundTracker.lastEstablishedSide = newSide;
 								roundTracker.lastEstablishedPlayerId = newPid;
+							} else {
+								roundTracker.flightBlock = null;
 							}
 
-							if (roundTracker.possSide !== newSide || wasRimRebound) {
+							if (roundTracker.possSide !== newSide || wasRimRebound || who === roundTracker.possPrevWho) {
 								roundTracker.possSide = newSide;
 								roundTracker.possWhos = new Set([who]);
 								roundTracker.possPrevWho = who;
 								roundTracker.possPrevPid = newPid;
 								roundTracker.possLastOtherPid = null;
 							} else {
-								if (who !== roundTracker.possPrevWho) {
-									roundTracker.possLastOtherPid = roundTracker.possPrevPid;
-									roundTracker.possPrevWho = who;
-									roundTracker.possPrevPid = newPid;
-								}
-								roundTracker.possWhos.add(who);
+								const prevPasserWho = roundTracker.possPrevWho;
+								roundTracker.possLastOtherPid = roundTracker.possPrevPid;
+								roundTracker.possPrevWho = who;
+								roundTracker.possPrevPid = newPid;
+								roundTracker.possWhos = new Set([prevPasserWho, who]);
 							}
 
 							roundTracker.shotBlockedThisFlight = false;
+							if (!wasCatchBlock) {
+								roundTracker.flightBlock = null;
+							}
 							roundTracker.ballFreeTicks = 0;
 							roundTracker.ballHitGround = false;
 							roundTracker.curWho = who;
@@ -1101,6 +1120,10 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.releaseX = bx;
 							roundTracker.releaseSide = newSide;
 							roundTracker.releasePlayerId = newPid;
+							roundTracker.lastContactSide = newSide;
+							roundTracker.lastContactPlayerId = newPid;
+							roundTracker.lastContactX = bx;
+							roundTracker.lastContactWasDeflection = false;
 						} else {
 							roundTracker.ballFreeTicks = 0;
 							roundTracker.ballHitGround = false;
@@ -1110,7 +1133,10 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.releasePlayerId = newPid;
 							roundTracker.lastContactSide = newSide;
 							roundTracker.lastContactPlayerId = newPid;
+							roundTracker.lastContactX = bx;
+							roundTracker.lastContactWasDeflection = false;
 							if (roundTracker.curHeldTicks >= 8) {
+								roundTracker.flightBlock = null;
 								roundTracker.lastEstablishedWho = who;
 								roundTracker.lastEstablishedSide = newSide;
 								roundTracker.lastEstablishedPlayerId = newPid;
@@ -1129,6 +1155,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 						roundTracker.ballFreeTicks++;
 						if (by >= 145 || (soundBitsThisTick & 16)) {
 							roundTracker.ballHitGround = true;
+							clearAssistChain();
 						}
 						if (roundTracker.hasPrevBallVel) {
 							const dvAll = Math.hypot(bvx - roundTracker.prevBallVx, bvy - roundTracker.prevBallVy);
@@ -1153,8 +1180,14 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 									}
 								}
 								if (bestContactWho !== -1) {
-									roundTracker.lastContactSide = whoToSide(bestContactWho);
+									const contactSide = whoToSide(bestContactWho);
+									roundTracker.lastContactSide = contactSide;
 									roundTracker.lastContactPlayerId = whoToPlayerId(bestContactWho);
+									roundTracker.lastContactX = bx;
+									roundTracker.lastContactWasDeflection = true;
+									if (roundTracker.possSide && contactSide !== roundTracker.possSide) {
+										clearAssistChain();
+									}
 								}
 							}
 						}
@@ -1195,11 +1228,10 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 								if (bestWho !== -1) {
 									const defPid = whoToPlayerId(bestWho);
 									roundTracker.shotBlockedThisFlight = true;
+									roundTracker.flightBlock = { side: defSide, pid: defPid };
 									matchStats[defSide].blocks++;
 									ensurePlayerStats(defPid).blocks++;
-									if (roundTracker.pendingSteal && roundTracker.pendingSteal.thiefSide !== defSide) {
-										roundTracker.pendingSteal = null;
-									}
+									clearAssistChain();
 								}
 							}
 						}
@@ -1214,10 +1246,22 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					prevCtrl.leftBack = ctrl.leftBack;
 				}
 
-				// Out-of-bounds: clear any pending steal (turnovers only count on confirmed 1s steals)
+				// Out-of-bounds: clear any pending steal, and count a TO if a player directly shot the ball out of bounds
 				if ((soundBitsThisTick & 64) && !roundTracker.oobRecorded && !roundTracker.goalRecorded) {
 					roundTracker.oobRecorded = true;
 					roundTracker.pendingSteal = null;
+					if (
+						roundTracker.releaseSide &&
+						roundTracker.releasePlayerId &&
+						!roundTracker.shotBlockedThisFlight &&
+						!roundTracker.rimHitActive &&
+						!roundTracker.lastContactWasDeflection &&
+						roundTracker.lastContactSide === roundTracker.releaseSide &&
+						roundTracker.lastContactPlayerId === roundTracker.releasePlayerId
+					) {
+						matchStats[roundTracker.releaseSide].turnovers++;
+						ensurePlayerStats(roundTracker.releasePlayerId).turnovers++;
+					}
 				}
 
 				// Goal stat tracking (p1Score = right side, p2Score = left side)
@@ -1233,29 +1277,46 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					const ball = getActiveBall();
 					const concedingSide = scoringSide === "left" ? "right" : "left";
 					if (roundTracker.lastContactSide === concedingSide && roundTracker.lastContactPlayerId) {
+						if (roundTracker.flightBlock && roundTracker.flightBlock.side === concedingSide) {
+							matchStats[roundTracker.flightBlock.side].blocks = Math.max(0, matchStats[roundTracker.flightBlock.side].blocks - 1);
+							const bp = ensurePlayerStats(roundTracker.flightBlock.pid);
+							bp.blocks = Math.max(0, bp.blocks - 1);
+							roundTracker.flightBlock = null;
+						}
 						matchStats[concedingSide].ownGoals++;
 						ensurePlayerStats(roundTracker.lastContactPlayerId).ownGoals++;
 					} else {
-						const shotX = roundTracker.releaseSide === scoringSide && Number.isFinite(roundTracker.releaseX)
-							? roundTracker.releaseX
-							: (ball ? ball.x : 145);
-						const isLong = scoringSide === "left" ? shotX <= 145 : shotX >= 145;
+						const isDeflectionGoal = Boolean(
+							roundTracker.lastContactWasDeflection &&
+							roundTracker.lastContactSide === scoringSide &&
+							roundTracker.lastContactPlayerId
+						);
+						const shotX = isDeflectionGoal
+							? (Number.isFinite(roundTracker.lastContactX) ? roundTracker.lastContactX : (ball ? ball.x : 145))
+							: (roundTracker.releaseSide === scoringSide && Number.isFinite(roundTracker.releaseX)
+								? roundTracker.releaseX
+								: (ball ? ball.x : 145));
+						const isLong = scoringSide === "left" ? shotX < 145 : shotX > 145;
 						if (isLong) matchStats[scoringSide].longGoals++;
 						else matchStats[scoringSide].shortGoals++;
 
-						const scorerPid =
-							(roundTracker.releaseSide === scoringSide && roundTracker.releasePlayerId) ||
-							(roundTracker.lastEstablishedSide === scoringSide && roundTracker.lastEstablishedPlayerId) ||
-							whoToPlayerId(scoringSide === "right" ? 0 : 3);
+						const scorerPid = isDeflectionGoal
+							? roundTracker.lastContactPlayerId
+							: (
+								(roundTracker.releaseSide === scoringSide && roundTracker.releasePlayerId) ||
+								(roundTracker.lastEstablishedSide === scoringSide && roundTracker.lastEstablishedPlayerId) ||
+								whoToPlayerId(scoringSide === "right" ? 0 : 3)
+							);
 						ensurePlayerStats(scorerPid)[isLong ? "longGoals" : "shortGoals"]++;
 
-						if (roundTracker.possSide === scoringSide && roundTracker.possWhos && roundTracker.possWhos.size >= 2) {
+						if (!isDeflectionGoal && roundTracker.possSide === scoringSide && roundTracker.possWhos && roundTracker.possWhos.size >= 2) {
 							matchStats[scoringSide].assists++;
 							if (roundTracker.possLastOtherPid) {
 								ensurePlayerStats(roundTracker.possLastOtherPid).assists++;
 							}
 						}
 					}
+					roundTracker.flightBlock = null;
 				}
 
 				return true;

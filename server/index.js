@@ -795,40 +795,6 @@ wss.on("connection", (ws, req) => {
 			return;
 		}
 
-		if (msg.type === "request-join") {
-			const pin = String(msg.pin || "").trim();
-			const room = rooms.get(pin);
-			if (!room || room.closed) {
-				sendWsJson(ws, {
-					type: "join-request-result",
-					pin,
-					accepted: false,
-					reason: "Room not found."
-				});
-				return;
-			}
-			if (msg.name) ctx.guestName = sanitizeNickname(msg.name, ctx.guestName);
-			const out = room.addJoinRequest(ws, buildPlayerMeta(ctx, msg.name), ctx);
-			if (!out.ok) {
-				sendWsJson(ws, {
-					type: "join-request-result",
-					pin,
-					accepted: false,
-					reason: out.error
-				});
-			}
-			return;
-		}
-
-		if (msg.type === "cancel-join-request") {
-			const pin = String(msg.pin || "").trim();
-			const room = rooms.get(pin);
-			if (room && !room.closed) {
-				room.cancelJoinRequestBySocket(ws);
-			}
-			return;
-		}
-
 		if (msg.type === "invite-friend") {
 			if (!ctx.userId) {
 				sendWsJson(ws, { type: "notice", message: "Sign in to invite friends." });
@@ -882,9 +848,6 @@ wss.on("connection", (ws, req) => {
 
 	const onCloseOrError = (reason) => {
 		clients.delete(ctx);
-		for (const r of rooms.values()) {
-			r.cancelJoinRequestBySocket(ws);
-		}
 		if (ctx.attachedRoom) {
 			detachCtxFromRoom(ctx, true, reason);
 		}

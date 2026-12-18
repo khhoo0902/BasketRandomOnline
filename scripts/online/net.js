@@ -145,9 +145,6 @@ export class OnlinePeer {
 		this.onRoomsList = null;
 		this.onRoomCreated = null;
 		this.onRoomState = null;
-		this.onJoinRequest = null;
-		this.onJoinRequestResult = null;
-		this.onJoinRequestExpired = null;
 		this.onMatchInvite = null;
 		this.onKicked = null;
 		this.onGuestLeft = null;
@@ -244,18 +241,6 @@ export class OnlinePeer {
 			if (msg.type === "room-state") {
 				this.pin = String(msg.pin || this.pin);
 				this.onRoomState?.(msg);
-				return;
-			}
-			if (msg.type === "join-request") {
-				this.onJoinRequest?.(msg);
-				return;
-			}
-			if (msg.type === "join-request-result") {
-				this.onJoinRequestResult?.(msg);
-				return;
-			}
-			if (msg.type === "join-request-expired") {
-				this.onJoinRequestExpired?.(msg);
 				return;
 			}
 			if (msg.type === "match-invite") {
@@ -428,21 +413,6 @@ export class OnlinePeer {
 
 	setRanked(ranked) {
 		return this._sendJson({ type: "set-ranked", ranked: Boolean(ranked) });
-	}
-
-	requestJoinRoom(pin, playerName = "") {
-		this.role = "guest";
-		const cleanPin = String(pin).trim();
-		if (playerName) this.helloInfo.guestName = playerName;
-		return this._sendJson({ type: "request-join", pin: cleanPin, name: playerName });
-	}
-
-	cancelJoinRequest(pin) {
-		return this._sendJson({ type: "cancel-join-request", pin: String(pin).trim() });
-	}
-
-	respondJoinRequest(requestId, accept) {
-		return this._sendJson({ type: "respond-join-request", requestId, accept: Boolean(accept) });
 	}
 
 	inviteFriend(targetUserId) {

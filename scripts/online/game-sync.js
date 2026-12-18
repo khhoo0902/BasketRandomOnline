@@ -276,9 +276,10 @@ class BasketRandomOnline {
 		this.flag = "🌐";
 		this.roomsList = [];
 		this.friendsData = { friends: [], incoming: [], outgoing: [] };
-		this.pendingJoinPin = "";
 		this.pendingInviteUserId = "";
 		this.startingMatch = false;
+		this.colorsSwapped = false;
+		this.halftimeFreezeUntilMs = 0;
 
 		// Side & room state
 		this.localName = sanitizePlayerName(this._readStorage(NAME_STORAGE_KEY, ""), "Player");
@@ -406,6 +407,7 @@ class BasketRandomOnline {
 			charNames: this.charNames,
 			yourCharIndices: this.yourCharIndices,
 			mySide: "",
+			colorsSwapped: false,
 			emotes: this.activeEmotes
 		};
 
@@ -936,7 +938,6 @@ class BasketRandomOnline {
 		this.role = "host";
 		this.pin = "";
 		this.phase = "room";
-		this.pendingJoinPin = "";
 		this.pendingInviteUserId = autoInviteUserId || "";
 		this.wantAutoFullscreen = this.isMobileOrTablet();
 		this.tryAutoFullscreen();
@@ -952,7 +953,6 @@ class BasketRandomOnline {
 		this.localName = displayName;
 		this.role = "guest";
 		this.pin = String(pin).trim();
-		this.pendingJoinPin = "";
 		this.wantAutoFullscreen = this.isMobileOrTablet();
 		this.tryAutoFullscreen();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
@@ -967,7 +967,6 @@ class BasketRandomOnline {
 		this.localName = displayName;
 		this.role = "spectator";
 		this.pin = String(pin).trim();
-		this.pendingJoinPin = "";
 		this.wantAutoFullscreen = this.isMobileOrTablet();
 		this.tryAutoFullscreen();
 		this.peer.connect({ token: this.authToken, guestName: displayName });
@@ -987,30 +986,6 @@ class BasketRandomOnline {
 	kickMember(memberId) {
 		if (!this.isHost || this.phase !== "room" || !this.peer.connected) return;
 		this.peer.kickMember(memberId);
-	}
-
-	requestJoinRoom(pin, playerName) {
-		this.soundPlayer.unlock();
-		const displayName = this.user ? this.user.nickname : sanitizePlayerName(playerName || this.localName, "Player");
-		this.localName = displayName;
-		this.role = "guest";
-		this.pendingJoinPin = String(pin).trim();
-		this.wantAutoFullscreen = this.isMobileOrTablet();
-		this.peer.connect({ token: this.authToken, guestName: displayName });
-		this.peer.requestJoinRoom(this.pendingJoinPin, displayName);
-	}
-
-	cancelPendingJoin() {
-		this.wantAutoFullscreen = false;
-		if (this.pendingJoinPin) {
-			this.peer.cancelJoinRequest(this.pendingJoinPin);
-			this.pendingJoinPin = "";
-		}
-		this.ui?.renderRoomsList?.(this.roomsList, "");
-	}
-
-	respondJoinRequest(requestId, accept) {
-		this.peer.respondJoinRequest(requestId, accept);
 	}
 
 	inviteFriend(targetUserId) {
@@ -1113,6 +1088,10 @@ class BasketRandomOnline {
 
 	returnToRoom() {
 		if (this.phase !== "gameover" || !this.peer.connected) return;
+		if (this.isSpectator && !this.isHost) {
+			this._enterRoomFromMatch();
+			return;
+		}
 		this.peer.sendReliable("back-to-room", {});
 	}
 
@@ -1127,7 +1106,7 @@ class BasketRandomOnline {
 	}
 
 	sendEmote(emoji) {
-		if (this.phase !== "playing" || this.isSpectator || !this.peer.connected) return;
+		if (this.phase !== "playing" || !this.peer.connected) return;
 		this.peer.sendEmote(emoji);
 	}
 
@@ -1257,7 +1236,7 @@ class BasketRandomOnline {
 
 		this.peer.onRoomsList = (rooms) => {
 			this.roomsList = Array.isArray(rooms) ? rooms : [];
-			this.ui?.renderRoomsList?.(this.roomsList, this.pendingJoinPin);
+			this.ui?.renderRoomsList?.(this.roomsList);
 		};
 
 		this.peer.onProfileUpdate = (user) => {
@@ -1328,28 +1307,6 @@ class BasketRandomOnline {
 					}
 				}
 				else this.ui?.updateRoom?.(this.getRoomState());
-			}
-		};
-
-		this.peer.onJoinRequest = (msg) => {
-			this.ui?.addJoinRequest?.(msg);
-		};
-
-		this.peer.onJoinRequestExpired = (msg) => {
-			this.ui?.removeJoinRequest?.(msg.requestId);
-		};
-
-		this.peer.onJoinRequestResult = (msg) => {
-			if (this.pendingJoinPin === msg.pin) {
-				this.pendingJoinPin = "";
-			}
-			this.ui?.renderRoomsList?.(this.roomsList, "");
-			if (!msg.accepted) {
-				this.wantAutoFullscreen = false;
-				this.exitFullscreen();
-				this.role = null;
-				this.pin = "";
-				this.ui?.showToast?.(msg.reason || "Join request declined.", "error");
 			}
 		};
 
@@ -1469,8 +1426,13 @@ class BasketRandomOnline {
 
 		this.peer.onEmote = (msg) => {
 			if (this.phase !== "playing") return;
-			const expiresAt = performance.now() + 2200;
 			const emoji = String(msg.emoji || "");
+			if (!emoji) return;
+			if (msg.spectator) {
+				this.ui?.spawnSpectatorReaction?.(emoji);
+				return;
+			}
+			const expiresAt = performance.now() + 2200;
 			const indices = Array.isArray(msg.charIndices) && msg.charIndices.length
 				? msg.charIndices
 				: (msg.side === "left" ? [2] : [0]);
@@ -1593,6 +1555,8 @@ class BasketRandomOnline {
 		}
 		this.winScore = msg.winScore || 5;
 		this.activeRoundConfig = msg.roundConfig || null;
+		this.colorsSwapped = Boolean(msg.colorsSwapped);
+		this.halftimeFreezeUntilMs = msg.halftimeSwitch ? performance.now() + (msg.halftimeFreezeMs || 2600) : 0;
 
 		gv.p1Score = msg.p1Score | 0;
 		gv.p2Score = msg.p2Score | 0;
@@ -1638,6 +1602,7 @@ class BasketRandomOnline {
 			isSpectator: this.isSpectator,
 			format: this.matchFormat,
 			ranked: this.ranked,
+			colorsSwapped: this.colorsSwapped,
 			leftName: this.leftName,
 			rightName: this.rightName,
 			pin: this.pin,
@@ -1652,10 +1617,7 @@ class BasketRandomOnline {
 		if (msg.halftimeSwitch) {
 			this.playUiSound("matchStart");
 			this.ui?.showHalftimeNotice?.({
-				side: this.mySide,
-				isSpectator: this.isSpectator,
-				leftName: this.leftName,
-				rightName: this.rightName
+				durationMs: msg.halftimeFreezeMs || 2600
 			});
 		}
 
@@ -1673,7 +1635,10 @@ class BasketRandomOnline {
 		this.goalPlayedForRound = this.roundId;
 
 		try {
-			this.runtime.callFunction("goalText", msg.scorer ? 1 : 0);
+			const scoringSide = msg.scorer ? "right" : "left";
+			const swapped = msg.colorsSwapped !== undefined ? Boolean(msg.colorsSwapped) : this.colorsSwapped;
+			const isBlueTeam = (scoringSide === "right") !== swapped;
+			this.runtime.callFunction("goalText", isBlueTeam ? 1 : 0);
 		} catch (_) {}
 	}
 
@@ -1843,6 +1808,7 @@ class BasketRandomOnline {
 		payload.charNames = this.charNames;
 		payload.yourCharIndices = this.yourCharIndices;
 		payload.mySide = this.mySide;
+		payload.colorsSwapped = this.colorsSwapped;
 		this.ui?.updateNameTags?.(payload);
 	}
 
@@ -2070,19 +2036,25 @@ class BasketRandomOnline {
 		}
 	}
 
+	_getSideColorRgb(side) {
+		const isRed = (side === "left") !== Boolean(this.colorsSwapped);
+		return isRed ? [1.0, 0.287, 0.506] : [0.0, 1.0, 1.0];
+	}
+
 	_applyScoreColors(runtime) {
 		const bgs = runtime.objects.scoreBG?.getAllInstances() || [];
 		for (const bg of bgs) {
 			bg.isVisible = true;
 			bg.animationFrame = 0; // base grey sprite
 			const isLeftTag = bg.instVars?.which === 0;
+			const tagSide = isLeftTag ? "left" : "right";
 			try {
 				if (this.isSpectator || this.mySide === "spectator") {
-					bg.colorRgb = isLeftTag ? [1.0, 0.287, 0.506] : [0.0, 1.0, 1.0];
+					bg.colorRgb = this._getSideColorRgb(tagSide);
 				} else {
-					const isMyTag = (isLeftTag && this.mySide === "left") || (!isLeftTag && this.mySide === "right");
+					const isMyTag = tagSide === this.mySide;
 					if (isMyTag) {
-						bg.colorRgb = this.mySide === "left" ? [1.0, 0.287, 0.506] : [0.0, 1.0, 1.0];
+						bg.colorRgb = this._getSideColorRgb(this.mySide);
 					} else {
 						bg.colorRgb = [1, 1, 1]; // keep opponent score tag grey
 					}
@@ -2346,13 +2318,15 @@ class BasketRandomOnline {
 
 	_sendInputNow() {
 		if (!this.peer.connected || this.isSpectator || (this.role !== "host" && this.role !== "guest")) return;
+		const frozen = this.halftimeFreezeUntilMs > 0 && performance.now() < this.halftimeFreezeUntilMs;
+		const jumpNow = frozen ? false : this.localJump;
 		this.inputSeq = (this.inputSeq + 1) & 0xffff;
-		this.inputHistoryBits = ((this.inputHistoryBits << 1) | (this.localJump ? 1 : 0)) & 0xff;
+		this.inputHistoryBits = ((this.inputHistoryBits << 1) | (jumpNow ? 1 : 0)) & 0xff;
 		const slot = this.role === "host" ? 1 : 2;
 		this.peer.sendInput(
 			slot,
 			this.inputSeq,
-			this.localJump,
+			jumpNow,
 			this.inputHistoryBits,
 			Math.floor(performance.now()) & 0xffff
 		);

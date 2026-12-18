@@ -151,11 +151,11 @@ class GameRoom {
 		this.pendingFlipSide = null;
 		this.halftimeSwapped = false;
 		this.pendingHalftimeSwap = false;
-
-		this.pendingRequests = new Map(); // requestId -> { ws, meta, clientCtx, timer }
+		this.halftimeFreezeUntilMs = 0;
 
 		this.headlessGame = null;
 		this.roundId = 0;
+		this.roundTicks = 0;
 		this.currentSeed = 0;
 		this.currentRoundConfig = null;
 		this.stateTick = 0;
@@ -168,6 +168,8 @@ class GameRoom {
 		this.matchOverSent = false;
 		this.goalTimerStartMs = 0;
 		this.pendingNextRound = false;
+		this.roundTicks = 0;
+		this.halftimeFreezeUntilMs = 0;
 
 		this.loopTimer = null;
 		this.loopRunning = false;
@@ -484,9 +486,6 @@ class GameRoom {
 		this.members.set(ws, member);
 		if (seat === "play" && seatKey) {
 			this.seats[seatKey] = member;
-			if (this.getPlayerCount() >= this.getMaxPlayers()) {
-				this._rejectAllPendingRequests("Player slots are now full.");
-			}
 		}
 
 		this._updatePhaseFromSlots();
@@ -529,6 +528,7 @@ class GameRoom {
 			leftRttMs,
 			rightRttMs,
 			roundConfig: this.currentRoundConfig,
+			colorsSwapped: Boolean(this.halftimeSwapped),
 			yourSeat: "spectate",
 			yourSide: "spectator",
 			yourCharIndices: []
@@ -631,9 +631,6 @@ class GameRoom {
 		this.seats[desiredKey] = member;
 		member.seat = "play";
 		member.ready = ws === this.hostWs ? true : false;
-		if (this.getPlayerCount() >= this.getMaxPlayers()) {
-			this._rejectAllPendingRequests("Player slots are now full.");
-		}
 		this._updatePhaseFromSlots();
 		this._broadcastRoomState();
 		this.onStateChange?.();
@@ -670,144 +667,6 @@ class GameRoom {
 		this._updatePhaseFromSlots();
 		this._broadcastRoomState();
 		this.onStateChange?.();
-	}
-
-	addJoinRequest(ws, meta, clientCtx) {
-		if (this.closed || !this.hostWs) {
-			return { ok: false, error: "Room does not exist." };
-		}
-		if (meta?.userId && this.hasUserId(meta.userId)) {
-			return { ok: false, error: "You are already in this room on another device." };
-		}
-		if (this.getPlayerCount() >= this.getMaxPlayers() || (this.phase !== "waiting" && this.phase !== "room")) {
-			return { ok: false, error: "Player slots are full. You can spectate instead." };
-		}
-		if (this.ranked && !meta?.userId) {
-			return { ok: false, error: "Guests cannot play Ranked matches. You can spectate instead." };
-		}
-		for (const req of this.pendingRequests.values()) {
-			if (req.ws === ws) {
-				return { ok: false, error: "Join request already pending." };
-			}
-		}
-
-		const requestId = crypto.randomBytes(8).toString("hex");
-		const cleanMeta = sanitizePlayerMeta(meta, "Player");
-		const timer = setTimeout(() => {
-			if (!this.pendingRequests.has(requestId)) return;
-			this.pendingRequests.delete(requestId);
-			this._sendJson(ws, {
-				type: "join-request-result",
-				pin: this.pin,
-				accepted: false,
-				reason: "Join request timed out."
-			});
-			this._sendJson(this.hostWs, {
-				type: "join-request-expired",
-				requestId
-			});
-		}, 30000);
-
-		this.pendingRequests.set(requestId, { ws, meta: cleanMeta, clientCtx, timer });
-		this.touch();
-
-		this._sendJson(this.hostWs, {
-			type: "join-request",
-			requestId,
-			pin: this.pin,
-			player: cleanMeta
-		});
-
-		return { ok: true, requestId };
-	}
-
-	cancelJoinRequestBySocket(ws) {
-		for (const [requestId, req] of this.pendingRequests.entries()) {
-			if (req.ws === ws) {
-				clearTimeout(req.timer);
-				this.pendingRequests.delete(requestId);
-				this._sendJson(this.hostWs, {
-					type: "join-request-expired",
-					requestId
-				});
-			}
-		}
-	}
-
-	resolveJoinRequest(requestId, accept) {
-		const req = this.pendingRequests.get(requestId);
-		if (!req) return { ok: false, error: "Request expired or not found." };
-		clearTimeout(req.timer);
-		this.pendingRequests.delete(requestId);
-
-		if (!accept) {
-			this._sendJson(req.ws, {
-				type: "join-request-result",
-				pin: this.pin,
-				accepted: false,
-				reason: "Host declined your request."
-			});
-			return { ok: true, accepted: false };
-		}
-
-		if (req.meta?.userId && this.hasUserId(req.meta.userId)) {
-			this._sendJson(req.ws, {
-				type: "join-request-result",
-				pin: this.pin,
-				accepted: false,
-				reason: "You are already in this room on another device."
-			});
-			return { ok: false, error: "Same account already in room." };
-		}
-
-		if (
-			this.closed ||
-			req.ws.readyState !== 1 ||
-			this.getPlayerCount() >= this.getMaxPlayers() ||
-			(this.phase !== "waiting" && this.phase !== "room")
-		) {
-			this._sendJson(req.ws, {
-				type: "join-request-result",
-				pin: this.pin,
-				accepted: false,
-				reason: "Room is no longer available."
-			});
-			return { ok: false, error: "Room unavailable." };
-		}
-
-		if (req.clientCtx && req.clientCtx.attachedRoom && req.clientCtx.attachedRoom !== this) {
-			const prevRoom = req.clientCtx.attachedRoom;
-			req.clientCtx.attachedRoom = null;
-			prevRoom.handleDisconnect(req.ws, "Switched rooms.");
-		}
-		if (req.clientCtx) {
-			req.clientCtx.attachedRoom = this;
-		}
-
-		this._sendJson(req.ws, {
-			type: "join-request-result",
-			pin: this.pin,
-			accepted: true
-		});
-		this.attachMember(req.ws, req.meta, "auto");
-		return { ok: true, accepted: true };
-	}
-
-	_rejectAllPendingRequests(reason) {
-		for (const [requestId, req] of this.pendingRequests.entries()) {
-			clearTimeout(req.timer);
-			this._sendJson(req.ws, {
-				type: "join-request-result",
-				pin: this.pin,
-				accepted: false,
-				reason
-			});
-			this._sendJson(this.hostWs, {
-				type: "join-request-expired",
-				requestId
-			});
-		}
-		this.pendingRequests.clear();
 	}
 
 	_sendJson(ws, obj) {
@@ -960,11 +819,6 @@ class GameRoom {
 			return;
 		}
 
-		if (msg.type === "respond-join-request" && isHost) {
-			this.resolveJoinRequest(String(msg.requestId || ""), Boolean(msg.accept));
-			return;
-		}
-
 		if (msg.type === "set-seat" && (this.phase === "waiting" || this.phase === "room")) {
 			this.setSeat(ws, String(msg.seat || "spectate"));
 			return;
@@ -1047,12 +901,22 @@ class GameRoom {
 			return;
 		}
 
-		if (msg.type === "emote" && this.phase === "playing" && member.seat === "play") {
+		if (msg.type === "emote" && this.phase === "playing") {
 			const emoji = String(msg.emoji || "");
 			if (!ALLOWED_EMOTES.has(emoji)) return;
 			const now = Date.now();
-			if (now - (member.lastEmoteMs || 0) < 700) return;
+			const cooldownMs = member.seat === "spectate" ? 450 : 700;
+			if (now - (member.lastEmoteMs || 0) < cooldownMs) return;
 			member.lastEmoteMs = now;
+			if (member.seat === "spectate") {
+				this._broadcastJson({
+					type: "emote",
+					spectator: true,
+					emoji,
+					senderName: member.meta?.name || "Spectator"
+				});
+				return;
+			}
 			const sides = this._getSidesMap();
 			const charIndices = this._getCharIndicesForMember(member, sides);
 			if (charIndices.length === 0) return;
@@ -1099,6 +963,7 @@ class GameRoom {
 		this.pendingFlipSide = null;
 		this.halftimeSwapped = false;
 		this.pendingHalftimeSwap = false;
+		this.halftimeFreezeUntilMs = 0;
 		for (const m of this.members.values()) {
 			m.ready = m.seat === "play" && m.ws === this.hostWs;
 			m.rematchReady = false;
@@ -1237,6 +1102,8 @@ class GameRoom {
 		this.matchOverSent = false;
 		this.goalTimerStartMs = 0;
 		this.pendingNextRound = false;
+		this.roundTicks = 0;
+		this.halftimeFreezeUntilMs = 0;
 
 		const seed = (Math.random() * 0xffffffff) >>> 0;
 		const roundConfig = this._rollRoundConfig(resetScores);
@@ -1253,6 +1120,7 @@ class GameRoom {
 				halftimeSwitch = true;
 				this.halftimeSwapped = true;
 				this.pendingHalftimeSwap = false;
+				this.halftimeFreezeUntilMs = performance.now() + 2600;
 				this.swapTeams = !this.swapTeams;
 				const tmp = this.prevP1Score;
 				this.prevP1Score = this.prevP2Score;
@@ -1318,6 +1186,8 @@ class GameRoom {
 				rightRttMs,
 				roundConfig,
 				halftimeSwitch,
+				halftimeFreezeMs: halftimeSwitch ? 2600 : 0,
+				colorsSwapped: Boolean(this.halftimeSwapped),
 				yourSeat: member.seat,
 				yourSide,
 				yourCharIndices: charIndices
@@ -1370,9 +1240,18 @@ class GameRoom {
 			try {
 				const now = performance.now();
 				const anyAway = this.getSeatedPlayers().some((p) => p.away);
-				if (!anyAway) {
+				if (this.halftimeFreezeUntilMs > 0 && now >= this.halftimeFreezeUntilMs) {
+					this.halftimeFreezeUntilMs = 0;
+				}
+				const halftimeFrozen = this.halftimeFreezeUntilMs > 0 && this.roundTicks >= 2 && now < this.halftimeFreezeUntilMs;
+				if (halftimeFrozen) {
+					for (const p of this.getSeatedPlayers()) p.jump = false;
+					this._syncInputs();
+				}
+				if (!anyAway && !halftimeFrozen) {
 					this._syncInputs();
 					this.simTickCount++;
+					this.roundTicks++;
 					await this.headlessGame.stepTick();
 
 					if (!this.closed && this.phase === "playing" && this.headlessGame) {
@@ -1402,6 +1281,7 @@ class GameRoom {
 							this._broadcastJson({
 								type: "goal-scored",
 								scorer,
+								colorsSwapped: Boolean(this.halftimeSwapped),
 								p1Score: this.prevP1Score,
 								p2Score: this.prevP2Score
 							});
@@ -1693,7 +1573,6 @@ class GameRoom {
 	close() {
 		if (this.closed) return;
 		this.closed = true;
-		this._rejectAllPendingRequests("Room closed.");
 		this._stopLatencySync();
 		this._stopLoop();
 		this._destroyHeadless();

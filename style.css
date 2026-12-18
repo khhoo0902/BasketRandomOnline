@@ -2685,67 +2685,166 @@ dialog[open]:has(.modal-wide) {
    ========================================================= */
 .halftime-banner {
 	position: fixed;
-	top: 4.4rem;
-	left: 50%;
-	transform: translateX(-50%);
-	z-index: 65;
+	top: 50%;
+	left: 0;
+	right: 0;
+	transform: translateY(-50%);
+	z-index: 68;
 	pointer-events: none;
 	display: flex;
-	flex-direction: column;
 	align-items: center;
-	gap: 0.2rem;
-	padding: 0.65rem 1.25rem;
-	border-radius: 14px;
-	background: rgba(15, 23, 42, 0.92);
-	border: 1.5px solid rgba(255, 255, 255, 0.22);
-	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+	justify-content: center;
+	padding: clamp(1.25rem, 3.6vh, 2.2rem) clamp(1.5rem, 5vw, 3rem);
+	background: linear-gradient(
+		90deg,
+		rgba(15, 23, 42, 0.08) 0%,
+		rgba(15, 23, 42, 0.94) 16%,
+		rgba(30, 41, 59, 0.96) 50%,
+		rgba(15, 23, 42, 0.94) 84%,
+		rgba(15, 23, 42, 0.08) 100%
+	);
+	border-top: 2.5px solid rgba(251, 191, 36, 0.88);
+	border-bottom: 2.5px solid rgba(251, 191, 36, 0.88);
+	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), inset 0 0 40px rgba(251, 191, 36, 0.14);
 	color: #ffffff;
 	text-align: center;
-	backdrop-filter: blur(8px);
-	-webkit-backdrop-filter: blur(8px);
-	animation: halftimePop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	overflow: hidden;
+	animation: halftimeBannerSequence 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.halftime-banner::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(
+		110deg,
+		transparent 30%,
+		rgba(255, 255, 255, 0.18) 50%,
+		transparent 70%
+	);
+	transform: translateX(-100%);
+	animation: halftimeSheen 1.4s ease-out 0.25s forwards;
 }
 
 .halftime-banner[hidden] {
 	display: none;
 }
 
-.halftime-banner.is-left {
-	border-color: rgba(206, 32, 56, 0.85);
-}
-
-.halftime-banner.is-right {
-	border-color: rgba(0, 141, 240, 0.85);
+.halftime-banner-inner {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: clamp(0.28rem, 0.8vh, 0.55rem);
 }
 
 .halftime-badge {
-	font-size: 0.68rem;
-	font-weight: 800;
-	letter-spacing: 0.12em;
+	font-size: clamp(0.85rem, 1.8vw, 1.15rem);
+	font-weight: 900;
+	letter-spacing: 0.28em;
 	text-transform: uppercase;
 	color: #fbbf24;
+	text-shadow: 0 2px 12px rgba(251, 191, 36, 0.45);
 }
 
 .halftime-title {
-	font-size: 1.05rem;
-	font-weight: 800;
-	line-height: 1.15;
+	font-size: clamp(1.9rem, 5.6vw, 3.4rem);
+	font-weight: 900;
+	letter-spacing: 0.08em;
+	line-height: 1.05;
+	text-transform: uppercase;
+	text-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
 }
 
-.halftime-sub {
-	font-size: 0.78rem;
-	font-weight: 600;
-	color: rgba(241, 245, 249, 0.9);
-}
-
-@keyframes halftimePop {
-	from {
+@keyframes halftimeBannerSequence {
+	0% {
 		opacity: 0;
-		transform: translateX(-50%) translateY(-10px) scale(0.92);
+		transform: translateY(-50%) scaleX(0.86) scaleY(0.8);
+	}
+	14% {
+		opacity: 1;
+		transform: translateY(-50%) scaleX(1.01) scaleY(1.02);
+	}
+	22% {
+		opacity: 1;
+		transform: translateY(-50%) scaleX(1) scaleY(1);
+	}
+	84% {
+		opacity: 1;
+		transform: translateY(-50%) scaleX(1) scaleY(1);
+	}
+	100% {
+		opacity: 0;
+		transform: translateY(-50%) scaleX(1.04) scaleY(0.94);
+	}
+}
+
+@keyframes halftimeSheen {
+	from {
+		transform: translateX(-100%);
 	}
 	to {
+		transform: translateX(100%);
+	}
+}
+
+/* =========================================================
+   SPECTATOR EMOJI REACTIONS (RIGHT EDGE)
+   ========================================================= */
+.spectator-reaction-layer {
+	position: fixed;
+	right: max(12px, env(safe-area-inset-right, 0px));
+	bottom: max(76px, calc(env(safe-area-inset-bottom, 0px) + 66px));
+	width: 68px;
+	height: min(52vh, 340px);
+	z-index: 48;
+	pointer-events: none;
+	overflow: visible;
+}
+
+.spectator-reaction-item {
+	position: absolute;
+	bottom: 0;
+	right: var(--rx, 8px);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: clamp(36px, 4.4vw, 46px);
+	height: clamp(36px, 4.4vw, 46px);
+	border-radius: 50%;
+	background: rgba(15, 23, 42, 0.72);
+	border: 1px solid rgba(255, 255, 255, 0.22);
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+	backdrop-filter: blur(6px);
+	-webkit-backdrop-filter: blur(6px);
+	will-change: transform, opacity;
+	animation: spectatorReactionFloat 2.2s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.spectator-reaction-item .emote-img {
+	width: 66%;
+	height: 66%;
+}
+
+@keyframes spectatorReactionFloat {
+	0% {
+		opacity: 0;
+		transform: translate3d(0, 18px, 0) scale(0.65);
+	}
+	16% {
 		opacity: 1;
-		transform: translateX(-50%) translateY(0) scale(1);
+		transform: translate3d(var(--sway-a, -6px), -28px, 0) scale(1.08);
+	}
+	55% {
+		opacity: 0.95;
+		transform: translate3d(var(--sway-b, 6px), -135px, 0) scale(1);
+	}
+	100% {
+		opacity: 0;
+		transform: translate3d(var(--sway-c, -4px), -240px, 0) scale(0.88);
 	}
 }
 

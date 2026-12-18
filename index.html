@@ -354,11 +354,6 @@ window.addEventListener("keydown", function(e) {
 				</div>
 			</div>
 
-			<div id="join-requests-bar" class="card requests-bar" hidden>
-				<span class="requests-label">Join Requests</span>
-				<div id="join-requests-list" class="requests-list"></div>
-			</div>
-
 			<div class="room-columns">
 				<div class="room-left-col">
 					<div class="card matchup-card">
@@ -513,10 +508,14 @@ window.addEventListener("keydown", function(e) {
 
 <!-- HALFTIME SIDE SWITCH BANNER -->
 <div id="halftime-banner" class="halftime-banner" role="status" aria-live="assertive" hidden>
-	<div class="halftime-badge">HALF TIME</div>
-	<div class="halftime-title">Sides Switched!</div>
-	<div id="halftime-sub" class="halftime-sub"></div>
+	<div class="halftime-banner-inner">
+		<div class="halftime-badge">HALF TIME</div>
+		<div class="halftime-title">SWITCHING SIDES</div>
+	</div>
 </div>
+
+<!-- SPECTATOR EMOJI REACTIONS (RIGHT EDGE) -->
+<div id="spectator-reaction-layer" class="spectator-reaction-layer" aria-hidden="true"></div>
 
 <!-- FLOATING NAME TAGS UNDER CHARACTERS + EMOJIS ABOVE HEADS -->
 <div id="player-name-layer" aria-hidden="true" hidden>

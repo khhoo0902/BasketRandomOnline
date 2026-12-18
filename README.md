@@ -1,6 +1,6 @@
 # Basket Random Online
 
-Real-time online multiplayer host for Basket Random.
+Real-time online multiplayer lobby for Basket Random.
 
 **Play online:** [https://khhoo0902.github.io/BasketRandomOnline/](https://khhoo0902.github.io/BasketRandomOnline/)
 

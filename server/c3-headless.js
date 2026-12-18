@@ -293,6 +293,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		releaseX: null,
 		releaseSide: null,
 		releasePlayerId: null,
+		lastReleaseWho: -1,
 		lastContactSide: null,
 		lastContactPlayerId: null,
 		lastContactX: null,
@@ -335,6 +336,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		roundTracker.releaseX = null;
 		roundTracker.releaseSide = null;
 		roundTracker.releasePlayerId = null;
+		roundTracker.lastReleaseWho = -1;
 		roundTracker.lastContactSide = null;
 		roundTracker.lastContactPlayerId = null;
 		roundTracker.lastContactX = null;
@@ -1149,6 +1151,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 						}
 					} else {
 						if (roundTracker.curWho >= 0) {
+							roundTracker.lastReleaseWho = roundTracker.curWho;
 							if (roundTracker.curHeldTicks >= 3) {
 								roundTracker.lastEstablishedWho = roundTracker.curWho;
 								roundTracker.lastEstablishedSide = whoToSide(roundTracker.curWho);
@@ -1162,7 +1165,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.ballHitGround = true;
 							clearAssistChain();
 						}
-						if (roundTracker.hasPrevBallVel) {
+						if (roundTracker.hasPrevBallVel && roundTracker.ballFreeTicks >= 2) {
 							const dvAll = Math.hypot(bvx - roundTracker.prevBallVx, bvy - roundTracker.prevBallVy);
 							if (dvAll >= 16) {
 								const allWhos = [0, 2, 3, 4];
@@ -1186,7 +1189,10 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 										}
 									}
 								}
-								if (bestContactWho !== -1) {
+								if (
+									bestContactWho !== -1 &&
+									!(roundTracker.ballFreeTicks <= 4 && bestContactWho === roundTracker.lastReleaseWho)
+								) {
 									const contactSide = whoToSide(bestContactWho);
 									roundTracker.lastContactSide = contactSide;
 									roundTracker.lastContactPlayerId = whoToPlayerId(bestContactWho);

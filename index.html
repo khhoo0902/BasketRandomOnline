@@ -506,11 +506,11 @@ window.addEventListener("keydown", function(e) {
 	<button type="button" class="emote-btn" data-emoji="😎" aria-label="Cool"></button>
 </div>
 
-<!-- HALFTIME SIDE SWITCH BANNER -->
+<!-- MATCH / HALFTIME BANNER -->
 <div id="halftime-banner" class="halftime-banner" role="status" aria-live="assertive" hidden>
 	<div class="halftime-banner-inner">
-		<div class="halftime-badge">HALF TIME</div>
-		<div class="halftime-title">SWITCHING SIDES</div>
+		<div id="halftime-badge" class="halftime-badge">HALF TIME</div>
+		<div id="halftime-title" class="halftime-title">SWITCHING SIDES</div>
 	</div>
 </div>
 
@@ -631,19 +631,14 @@ window.addEventListener("keydown", function(e) {
 		</div>
 
 		<div id="gameover-stats-wrap" class="match-stats-wrap" hidden>
-			<div id="gameover-stats-head" class="match-stats-head">
-				<span id="stats-left-name" class="stats-team-col is-left">Left</span>
-				<span class="stats-label-col">1v1 Match Stats</span>
-				<span id="stats-right-name" class="stats-team-col is-right">Right</span>
-			</div>
 			<div id="gameover-stats-rows" class="match-stats-rows"></div>
 		</div>
 
-		<p id="gameover-status" class="status-text" role="status" aria-live="polite"></p>
+		<p id="gameover-status" class="status-text" role="status" aria-live="polite" hidden></p>
 		<div class="gameover-actions">
-			<button type="button" id="rematch-btn" class="btn-primary btn-full" autofocus>Rematch (Swap Sides)</button>
+			<button type="button" id="rematch-btn" class="btn-primary btn-full" autofocus>Rematch</button>
 			<div class="btn-row">
-				<button type="button" id="back-room-btn" class="btn-secondary">Back to Room</button>
+				<button type="button" id="back-room-btn" class="btn-secondary">Room</button>
 				<button type="button" id="back-lobby-btn" class="btn-outline">Leave</button>
 			</div>
 		</div>

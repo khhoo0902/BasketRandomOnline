@@ -302,6 +302,8 @@ const emoteBar = document.getElementById("emote-bar");
 
 const playerNameLayer = document.getElementById("player-name-layer");
 const halftimeBanner = document.getElementById("halftime-banner");
+const halftimeBadge = document.getElementById("halftime-badge");
+const halftimeTitle = document.getElementById("halftime-title");
 const spectatorReactionLayer = document.getElementById("spectator-reaction-layer");
 let halftimeBannerTimer = null;
 const nameTagEls = [
@@ -373,9 +375,6 @@ const gameoverEloTransition = document.getElementById("gameover-elo-transition")
 const gameoverEloDelta = document.getElementById("gameover-elo-delta");
 const gameoverEloTier = document.getElementById("gameover-elo-tier");
 const gameoverStatsWrap = document.getElementById("gameover-stats-wrap");
-const gameoverStatsHead = document.getElementById("gameover-stats-head");
-const statsLeftName = document.getElementById("stats-left-name");
-const statsRightName = document.getElementById("stats-right-name");
 const gameoverStatsRows = document.getElementById("gameover-stats-rows");
 const gameoverStatus = document.getElementById("gameover-status");
 const rematchBtn = document.getElementById("rematch-btn");
@@ -597,13 +596,21 @@ function updateAccountAccessUI() {
 
 	if (authed) {
 		const u = brOnline.user;
-		accountBtn.textContent = `${u.nickname} · ${u.elo || 1000} Elo`;
-		accountBtn.prepend(createFlagNode(brOnline.countryCode));
+		accountBtn.textContent = "";
+		accountBtn.appendChild(createFlagNode(brOnline.countryCode));
+		const lbl = document.createElement("span");
+		lbl.className = "account-pill-label";
+		lbl.textContent = `${u.nickname} · ${u.elo || 1000} Elo`;
+		accountBtn.appendChild(lbl);
 		friendsCountBadge.textContent = String(brOnline.friendsData?.friends?.length || 0);
 		renderMyProfileSummary(u);
 	} else {
-		accountBtn.textContent = "Sign In";
-		accountBtn.prepend(createFlagNode(brOnline.countryCode));
+		accountBtn.textContent = "";
+		accountBtn.appendChild(createFlagNode(brOnline.countryCode));
+		const lbl = document.createElement("span");
+		lbl.className = "account-pill-label";
+		lbl.textContent = "Sign In";
+		accountBtn.appendChild(lbl);
 	}
 }
 
@@ -2071,7 +2078,7 @@ const uiBridge = {
 		closeMatchModals();
 		rematchBtn.disabled = false;
 		rematchBtn.hidden = Boolean(isSpectator);
-		rematchBtn.textContent = "Rematch (Swap Sides)";
+		rematchBtn.textContent = "Rematch";
 		gameoverStatus.textContent = "";
 
 		const tagMode = ranked ? "Ranked" : (format || "1v1");
@@ -2111,7 +2118,7 @@ const uiBridge = {
 		}
 		if (!pauseDialog.open) pauseDialog.showModal();
 	},
-	showGameOver({ winnerSide, winnerName, ranked, format, mySide, isSpectator, isHost, myUserId, p1Score, p2Score, leftName, rightName, stats, eloResult, rematchTotal = 2, forfeit = false, forfeitReason = "", roomClosed = false }) {
+	showGameOver({ winnerSide, winnerName, ranked, format, colorsSwapped = false, mySide, isSpectator, isHost, myUserId, p1Score, p2Score, leftName, rightName, stats, eloResult, rematchTotal = 2, forfeit = false, forfeitReason = "", roomClosed = false }) {
 		onlineHud.hidden = true;
 		emoteBar.hidden = true;
 		if (spectatorReactionLayer) spectatorReactionLayer.textContent = "";
@@ -2119,8 +2126,8 @@ const uiBridge = {
 		if (pauseDialog.open) pauseDialog.close();
 
 		gameoverModeBadge.hidden = false;
-		gameoverModeBadge.textContent = ranked ? "Ranked 1v1" : `No-Grade · ${format || "1v1"}`;
-		gameoverScore.textContent = `${leftName} ${p2Score} — ${p1Score} ${rightName}`;
+		gameoverModeBadge.textContent = ranked ? "Ranked 1v1" : (format || "1v1").toUpperCase();
+		gameoverScore.textContent = `${p2Score} — ${p1Score}`;
 
 		// Elo summary for Ranked 1v1
 		let myEloSide = null;
@@ -2143,121 +2150,101 @@ const uiBridge = {
 			gameoverEloCard.hidden = true;
 		}
 
-		// Stats Summary (1v1 head-to-head OR 1v2 / 2v2 multi-player box score)
-		if (format === "1v1" && stats && stats.left && stats.right) {
+		// Unified horizontal box score for all formats (1v1, 1v2, 2v2)
+		const playersList = Array.isArray(stats?.players) ? stats.players : [];
+		if (playersList.length > 0) {
 			gameoverStatsWrap.hidden = false;
-			if (gameoverStatsHead) gameoverStatsHead.hidden = false;
-			statsLeftName.textContent = leftName;
-			statsRightName.textContent = rightName;
-			gameoverStatsRows.textContent = "";
-
-			for (const rowDef of STAT_ROWS_CONFIG) {
-				const rEl = document.createElement("div");
-				rEl.className = "match-stats-row";
-				const lv = document.createElement("span");
-				lv.className = "stats-val-left";
-				lv.textContent = String(stats.left[rowDef.key] | 0);
-				const lbl = document.createElement("span");
-				lbl.className = "stats-label-col";
-				lbl.textContent = rowDef.label;
-				const rv = document.createElement("span");
-				rv.className = "stats-val-right";
-				rv.textContent = String(stats.right[rowDef.key] | 0);
-				rEl.append(lv, lbl, rv);
-				gameoverStatsRows.appendChild(rEl);
-			}
-
-			const psRow = document.createElement("div");
-			psRow.className = "match-stats-row is-ps-row";
-			const lPs = document.createElement("span");
-			lPs.className = "stats-val-left";
-			lPs.textContent = String(stats.left.ps ?? 0);
-			const psLbl = document.createElement("span");
-			psLbl.className = "stats-label-col";
-			psLbl.textContent = "Performance Score";
-			const rPs = document.createElement("span");
-			rPs.className = "stats-val-right";
-			rPs.textContent = String(stats.right.ps ?? 0);
-			psRow.append(lPs, psLbl, rPs);
-			gameoverStatsRows.appendChild(psRow);
-		} else if (Array.isArray(stats?.players) && stats.players.length > 0) {
-			gameoverStatsWrap.hidden = false;
-			if (gameoverStatsHead) gameoverStatsHead.hidden = true;
 			gameoverStatsRows.textContent = "";
 
 			const boxWrap = document.createElement("div");
 			boxWrap.className = "boxscore-wrap";
-			const maxPs = stats.players.reduce((m, p) => Math.max(m, Number(p.ps) || 0), 0);
-			const myId = brOnline.myId;
+			const maxPs = playersList.reduce((m, p) => Math.max(m, Number(p.ps) || 0), 0);
+			const myMemberId = brOnline.myMemberId;
+			const isMulti = format !== "1v1" && playersList.length > 2;
 
-			const renderTeamGroup = (teamSide, teamLabel, teamScore) => {
-				const list = stats.players.filter((p) => p.side === teamSide);
-				if (list.length === 0) return;
-				const sec = document.createElement("div");
-				sec.className = "boxscore-team";
+			const colHead = document.createElement("div");
+			colHead.className = "boxscore-grid is-head";
+			for (const h of ["Player", "LG", "SG", "AST", "STL", "BLK", "REB", "TO", "PS"]) {
+				const s = document.createElement("span");
+				s.className = h === "Player" ? "" : "boxscore-num";
+				s.textContent = h;
+				colHead.appendChild(s);
+			}
+			boxWrap.appendChild(colHead);
 
-				const head = document.createElement("div");
-				head.className = `boxscore-team-head is-${teamSide}`;
-				const tName = document.createElement("span");
-				tName.textContent = teamLabel;
-				const tScore = document.createElement("span");
-				tScore.textContent = String(teamScore | 0);
-				head.append(tName, tScore);
-				sec.appendChild(head);
+			const buildPlayerRow = (p) => {
+				const isRedTeam = (p.side === "left") !== Boolean(colorsSwapped);
+				const isMe = Boolean(myMemberId && p.id === myMemberId);
+				const row = document.createElement("div");
+				row.className = `boxscore-grid is-row ${isRedTeam ? "is-team-red" : "is-team-blue"}${isMe ? " is-me" : ""}`;
 
-				const colHead = document.createElement("div");
-				colHead.className = "boxscore-grid is-head";
-				for (const h of ["Player", "LG", "SG", "AST", "STL", "BLK", "REB", "TO", "PS"]) {
-					const s = document.createElement("span");
-					s.className = h === "Player" ? "" : "boxscore-num";
-					s.textContent = h;
-					colHead.appendChild(s);
+				const pCell = document.createElement("div");
+				pCell.className = "boxscore-player";
+				if (p.countryCode) pCell.appendChild(createFlagNode(p.countryCode));
+				const nSpan = document.createElement("span");
+				nSpan.className = "boxscore-player-name";
+				nSpan.textContent = p.name || "Player";
+				pCell.appendChild(nSpan);
+				if (maxPs > 0 && (Number(p.ps) || 0) === maxPs) {
+					const mvp = document.createElement("span");
+					mvp.className = "boxscore-mvp";
+					mvp.textContent = "MVP";
+					pCell.appendChild(mvp);
 				}
-				sec.appendChild(colHead);
+				row.appendChild(pCell);
 
-				for (const p of list) {
-					const row = document.createElement("div");
-					row.className = `boxscore-grid is-row${p.id === myId ? " is-me" : ""}`;
-
-					const pCell = document.createElement("div");
-					pCell.className = "boxscore-player";
-					if (p.countryCode) pCell.appendChild(createFlagNode(p.countryCode));
-					const nSpan = document.createElement("span");
-					nSpan.className = "boxscore-player-name";
-					nSpan.textContent = p.name || "Player";
-					pCell.appendChild(nSpan);
-					if (maxPs > 0 && (Number(p.ps) || 0) === maxPs) {
-						const mvp = document.createElement("span");
-						mvp.className = "boxscore-mvp";
-						mvp.textContent = "MVP";
-						pCell.appendChild(mvp);
-					}
-					row.appendChild(pCell);
-
-					for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.blocks, p.rebounds, p.turnovers]) {
-						const c = document.createElement("span");
-						c.className = "boxscore-num";
-						c.textContent = String(val | 0);
-						row.appendChild(c);
-					}
-					const psCell = document.createElement("span");
-					psCell.className = "boxscore-ps";
-					psCell.textContent = String(p.ps ?? 0);
-					row.appendChild(psCell);
-
-					sec.appendChild(row);
+				for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.blocks, p.rebounds, p.turnovers]) {
+					const c = document.createElement("span");
+					c.className = "boxscore-num";
+					c.textContent = String(val | 0);
+					row.appendChild(c);
 				}
-				boxWrap.appendChild(sec);
+				const psCell = document.createElement("span");
+				psCell.className = "boxscore-ps";
+				psCell.textContent = String(p.ps ?? 0);
+				row.appendChild(psCell);
+				return row;
 			};
 
-			renderTeamGroup("left", `${leftName} (Left)`, p2Score);
-			renderTeamGroup("right", `${rightName} (Right)`, p1Score);
+			if (!isMulti) {
+				const sec = document.createElement("div");
+				sec.className = "boxscore-team";
+				for (const p of playersList) {
+					sec.appendChild(buildPlayerRow(p));
+				}
+				boxWrap.appendChild(sec);
+			} else {
+				const renderTeamGroup = (teamSide, teamLabel, teamScore) => {
+					const list = playersList.filter((p) => p.side === teamSide);
+					if (list.length === 0) return;
+					const isRedTeam = (teamSide === "left") !== Boolean(colorsSwapped);
+					const sec = document.createElement("div");
+					sec.className = "boxscore-team";
+
+					const head = document.createElement("div");
+					head.className = `boxscore-team-head ${isRedTeam ? "is-left" : "is-right"}`;
+					const tName = document.createElement("span");
+					tName.textContent = teamLabel;
+					const tScore = document.createElement("span");
+					tScore.textContent = String(teamScore | 0);
+					head.append(tName, tScore);
+					sec.appendChild(head);
+
+					for (const p of list) {
+						sec.appendChild(buildPlayerRow(p));
+					}
+					boxWrap.appendChild(sec);
+				};
+				renderTeamGroup("left", leftName, p2Score);
+				renderTeamGroup("right", rightName, p1Score);
+			}
+
 			gameoverStatsRows.appendChild(boxWrap);
 		} else {
 			gameoverStatsWrap.hidden = true;
 		}
 
-		backLobbyBtn.textContent = roomClosed ? "Back to Lobby" : "Leave";
+		backLobbyBtn.textContent = roomClosed ? "Lobby" : "Leave";
 
 		if (forfeit) {
 			if (isSpectator || mySide === "spectator") {
@@ -2270,6 +2257,7 @@ const uiBridge = {
 			rematchBtn.hidden = true;
 			backRoomBtn.hidden = Boolean(roomClosed);
 			gameoverStatus.textContent = forfeitReason || "Opponent left the match.";
+			gameoverStatus.hidden = false;
 			if (!gameoverDialog.open) gameoverDialog.showModal();
 			(backRoomBtn.hidden ? backLobbyBtn : backRoomBtn).focus();
 		} else if (isSpectator || mySide === "spectator") {
@@ -2277,7 +2265,8 @@ const uiBridge = {
 			gameoverTitle.textContent = `${wName} Wins`;
 			rematchBtn.hidden = true;
 			backRoomBtn.hidden = Boolean(roomClosed);
-			gameoverStatus.textContent = `Waiting for players (0/${rematchTotal})`;
+			gameoverStatus.textContent = "";
+			gameoverStatus.hidden = true;
 			if (!gameoverDialog.open) gameoverDialog.showModal();
 			(backRoomBtn.hidden ? backLobbyBtn : backRoomBtn).focus();
 		} else {
@@ -2285,26 +2274,31 @@ const uiBridge = {
 			gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
 			rematchBtn.hidden = false;
 			rematchBtn.disabled = false;
-			rematchBtn.textContent = "Rematch (Swap Sides)";
+			rematchBtn.textContent = "Rematch";
 			backRoomBtn.hidden = false;
-			gameoverStatus.textContent = `All players click Rematch to play again (0/${rematchTotal})`;
+			gameoverStatus.textContent = "";
+			gameoverStatus.hidden = true;
 			if (!gameoverDialog.open) gameoverDialog.showModal();
 			rematchBtn.focus();
 		}
 	},
-	showHalftimeNotice({ durationMs = 2600 } = {}) {
+	showHalftimeNotice({ badge = "HALF TIME", title = "SWITCHING SIDES", durationMs = 2600 } = {}) {
 		if (!halftimeBanner) return;
 		if (halftimeBannerTimer) {
 			clearTimeout(halftimeBannerTimer);
 			halftimeBannerTimer = null;
 		}
+		const dur = Math.max(1200, Number(durationMs) || 2600);
+		if (halftimeBadge) halftimeBadge.textContent = badge;
+		if (halftimeTitle) halftimeTitle.textContent = title;
+		halftimeBanner.style.setProperty("--banner-dur", `${dur}ms`);
 		halftimeBanner.hidden = true;
 		void halftimeBanner.offsetWidth;
 		halftimeBanner.hidden = false;
 		halftimeBannerTimer = setTimeout(() => {
 			halftimeBanner.hidden = true;
 			halftimeBannerTimer = null;
-		}, Math.max(1200, Number(durationMs) || 2600));
+		}, dur);
 	},
 	hideHalftimeNotice() {
 		if (halftimeBannerTimer) {
@@ -2338,23 +2332,21 @@ const uiBridge = {
 	},
 	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false) {
 		if (isSpectator) {
+			gameoverStatus.hidden = readyCount <= 0;
 			gameoverStatus.textContent = readyCount >= totalCount
-				? `${totalCount}/${totalCount} ready · Swapping sides...`
-				: `Players rematch ready (${readyCount}/${totalCount})`;
+				? "Starting rematch..."
+				: `Rematch ${readyCount}/${totalCount}`;
 			return;
 		}
 		if (localReady) {
 			rematchBtn.disabled = true;
-			rematchBtn.textContent = "Rematch Ready ✓";
+			rematchBtn.textContent = `Rematch Ready (${readyCount}/${totalCount})`;
 		} else {
 			rematchBtn.disabled = false;
-			rematchBtn.textContent = "Rematch (Swap Sides)";
+			rematchBtn.textContent = readyCount > 0 ? `Rematch (${readyCount}/${totalCount})` : "Rematch";
 		}
-		if (readyCount >= totalCount) {
-			gameoverStatus.textContent = `${totalCount}/${totalCount} ready · Swapping sides...`;
-		} else {
-			gameoverStatus.textContent = `Rematch ready (${readyCount}/${totalCount}) · Waiting for others...`;
-		}
+		gameoverStatus.hidden = readyCount < totalCount;
+		gameoverStatus.textContent = readyCount >= totalCount ? "Starting rematch..." : "";
 	},
 	onDisconnected(reason) {
 		if (spectatorReactionLayer) spectatorReactionLayer.textContent = "";

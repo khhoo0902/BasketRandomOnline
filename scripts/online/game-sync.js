@@ -1617,7 +1617,15 @@ class BasketRandomOnline {
 		if (msg.halftimeSwitch) {
 			this.playUiSound("matchStart");
 			this.ui?.showHalftimeNotice?.({
+				badge: "HALF TIME",
+				title: "SWITCHING SIDES",
 				durationMs: msg.halftimeFreezeMs || 2600
+			});
+		} else if (msg.roundId === 1) {
+			this.ui?.showHalftimeNotice?.({
+				badge: this.ranked ? "RANKED 1V1" : `${(this.matchFormat || "1v1").toUpperCase()} MATCH`,
+				title: `FIRST TO ${this.winScore} WINS`,
+				durationMs: 2200
 			});
 		}
 
@@ -2103,6 +2111,7 @@ class BasketRandomOnline {
 			winnerRole: msg.winnerRole,
 			ranked: Boolean(msg.ranked),
 			format: msg.format || this.matchFormat,
+			colorsSwapped: this.colorsSwapped,
 			mySide: this.mySide,
 			isSpectator: this.isSpectator,
 			isHost: this.isHost,

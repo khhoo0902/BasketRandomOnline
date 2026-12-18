@@ -4,6 +4,10 @@ Real-time online multiplayer lobby for Basket Random.
 
 **Play online:** [https://khhoo0902.github.io/BasketRandomOnline/](https://khhoo0902.github.io/BasketRandomOnline/)
 
+## Disclaimer
+
+This is an unofficial, non-commercial fan project created for educational and personal use only. *Basket Random* and all original game assets, graphics, audio, and trademarks belong to their respective owners (**RHM Interactive / TwoPlayerGames**). This project is not affiliated with, endorsed by, or sponsored by the original creators. If you are a rights holder and would like any content removed, please open an issue or contact the repository owner.
+
 ## Features
 
 - **Multiplayer Modes**: Play **1v1**, **1v2**, or **2v2** in public/private rooms, or join as a **Spectator**.
@@ -52,7 +56,3 @@ From the repository root, serve the static files with any local HTTP server, for
 npx serve .
 ```
 Then open the local URL in your browser.
-
-## Disclaimer
-
-This is an unofficial, non-commercial fan project created for educational and personal use only. *Basket Random* and all original game assets, graphics, audio, and trademarks belong to their respective owners (**RHM Interactive / TwoPlayerGames**). This project is not affiliated with, endorsed by, or sponsored by the original creators. If you are a rights holder and would like any content removed, please open an issue or contact the repository owner.

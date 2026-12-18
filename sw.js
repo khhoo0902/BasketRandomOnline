@@ -1,4 +1,4 @@
-const CACHE_NAME = "br-online-v33";
+const CACHE_NAME = "br-online-v34";
 
 self.addEventListener("install", (event) => {
 	event.waitUntil(self.skipWaiting());

@@ -2177,7 +2177,7 @@ const uiBridge = {
 		}
 		if (!pauseDialog.open) pauseDialog.showModal();
 	},
-	showGameOver({ winnerSide, winnerName, ranked, format, mySide, isSpectator, isHost, myUserId, p1Score, p2Score, leftName, rightName, stats, eloResult, rematchTotal = 2 }) {
+	showGameOver({ winnerSide, winnerName, ranked, format, mySide, isSpectator, isHost, myUserId, p1Score, p2Score, leftName, rightName, stats, eloResult, rematchTotal = 2, forfeit = false, forfeitReason = "", roomClosed = false }) {
 		onlineHud.hidden = true;
 		emoteBar.hidden = true;
 		hideNameTags();
@@ -2322,7 +2322,22 @@ const uiBridge = {
 			gameoverStatsWrap.hidden = true;
 		}
 
-		if (isSpectator || mySide === "spectator") {
+		backLobbyBtn.textContent = roomClosed ? "Back to Lobby" : "Leave";
+
+		if (forfeit) {
+			if (isSpectator || mySide === "spectator") {
+				const wName = winnerName || (winnerSide === "left" ? leftName : rightName);
+				gameoverTitle.textContent = `${wName} Wins`;
+			} else {
+				const youWon = winnerSide === mySide;
+				gameoverTitle.textContent = youWon ? "You Win" : "You Lose";
+			}
+			rematchBtn.hidden = true;
+			backRoomBtn.hidden = roomClosed || (isSpectator && !isHost);
+			gameoverStatus.textContent = forfeitReason || "Opponent left the match.";
+			if (!gameoverDialog.open) gameoverDialog.showModal();
+			(backRoomBtn.hidden ? backLobbyBtn : backRoomBtn).focus();
+		} else if (isSpectator || mySide === "spectator") {
 			const wName = winnerName || (winnerSide === "left" ? leftName : rightName);
 			gameoverTitle.textContent = `${wName} Wins`;
 			rematchBtn.hidden = true;

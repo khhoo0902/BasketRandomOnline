@@ -2142,7 +2142,10 @@ class BasketRandomOnline {
 			rightName: msg.rightName || this.rightName,
 			stats: msg.stats || null,
 			eloResult: msg.eloResult || null,
-			rematchTotal: this.rematchTotalCount
+			rematchTotal: this.rematchTotalCount,
+			forfeit: Boolean(msg.forfeit),
+			forfeitReason: msg.forfeitReason || "",
+			roomClosed: Boolean(msg.roomClosed)
 		});
 	}
 

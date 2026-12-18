@@ -119,13 +119,10 @@ function calculateEloDelta({ winnerElo = DEFAULT_ELO, loserElo = DEFAULT_ELO, wi
 	const rL = Math.max(ELO_FLOOR, Number.isFinite(loserElo) ? Math.round(loserElo) : DEFAULT_ELO);
 
 	const expectedW = 1 / (1 + Math.pow(10, (rL - rW) / 400));
-	const expectedL = 1 - expectedW;
 
-	const kW = getKFactorForElo(rW);
-	const kL = getKFactorForElo(rL);
-
-	const baseW = kW * (1 - expectedW);
-	const baseL = kL * (0 - expectedL);
+	// Base Elo delta in [10, 30]: equal Elo -> 20, favorite -> down to 10, underdog -> up to 30
+	const rawW = 10 + 20 * (1 - expectedW);
+	const rawL = -(10 + 20 * (1 - expectedW));
 
 	const psW = computePerformanceScore(winnerStats);
 	const psL = computePerformanceScore(loserStats);
@@ -134,15 +131,14 @@ function calculateEloDelta({ winnerElo = DEFAULT_ELO, loserElo = DEFAULT_ELO, wi
 	let deltaL;
 
 	if (forfeit) {
-		deltaW = Math.max(3, Math.round(baseW));
-		deltaL = Math.min(-3, Math.round(baseL * 1.15));
+		deltaW = Math.max(10, Math.min(30, Math.round(rawW)));
+		deltaL = Math.min(-10, Math.max(-30, Math.round(rawL - 3)));
 	} else {
 		const dW = Math.tanh((psW - psL) / 20);
-		const dL = -dW;
-		const multW = dW >= 0 ? 1 + 0.4 * dW : 1 + 0.2 * dW;
-		const multL = dL >= 0 ? 1 - 0.25 * dL : 1 - 0.35 * dL;
-		deltaW = Math.max(3, Math.round(baseW * multW));
-		deltaL = Math.min(-3, Math.round(baseL * multL));
+		const perfShiftW = dW >= 0 ? 5 * dW : 3 * dW;
+		const perfShiftL = dW >= 0 ? -4 * dW : 4 * (-dW);
+		deltaW = Math.max(10, Math.min(30, Math.round(rawW + perfShiftW)));
+		deltaL = Math.min(-10, Math.max(-30, Math.round(rawL + perfShiftL)));
 	}
 
 	const newWinnerElo = Math.max(ELO_FLOOR, rW + deltaW);

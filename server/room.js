@@ -1325,6 +1325,38 @@ class GameRoom {
 		}
 	}
 
+	_buildMatchStatsSummary(rawStats, sides, format) {
+		if (!rawStats) return null;
+		const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, blocks: 0, turnovers: 0 };
+		const getPStat = (member) => {
+			const base = (member && rawStats.players?.[member.id]) || emptyStat;
+			return { ...base, ps: computePerformanceScore(base) };
+		};
+		const playersStats = [
+			...sides.leftTeam.map((m) => ({
+				id: m.id,
+				name: m.meta?.name || "Left",
+				side: "left",
+				countryCode: m.meta?.countryCode || "",
+				...getPStat(m)
+			})),
+			...sides.rightTeam.map((m) => ({
+				id: m.id,
+				name: m.meta?.name || "Right",
+				side: "right",
+				countryCode: m.meta?.countryCode || "",
+				...getPStat(m)
+			}))
+		];
+		return format === "1v1"
+			? {
+				left: getPStat(sides.leftFrontM),
+				right: getPStat(sides.rightFrontM),
+				players: playersStats
+			}
+			: { players: playersStats };
+	}
+
 	_startLoop() {
 		this._stopLoop();
 		this.nextFrameMs = performance.now() + FRAME_MS;
@@ -1390,36 +1422,7 @@ class GameRoom {
 								const format = this.getMatchFormat() || "1v1";
 
 								const rawStats = this.headlessGame.getMatchStats?.();
-								const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, blocks: 0, turnovers: 0 };
-								const getPStat = (member) => {
-									const base = (member && rawStats?.players?.[member.id]) || emptyStat;
-									return { ...base, ps: computePerformanceScore(base) };
-								};
-								const playersStats = [
-									...sides.leftTeam.map((m) => ({
-										id: m.id,
-										name: m.meta?.name || "Left",
-										side: "left",
-										countryCode: m.meta?.countryCode || "",
-										...getPStat(m)
-									})),
-									...sides.rightTeam.map((m) => ({
-										id: m.id,
-										name: m.meta?.name || "Right",
-										side: "right",
-										countryCode: m.meta?.countryCode || "",
-										...getPStat(m)
-									}))
-								];
-								const statsSummary = rawStats
-									? (format === "1v1"
-										? {
-											left: getPStat(sides.leftFrontM),
-											right: getPStat(sides.rightFrontM),
-											players: playersStats
-										}
-										: { players: playersStats })
-									: null;
+								const statsSummary = this._buildMatchStatsSummary(rawStats, sides, format);
 
 								let eloResult = null;
 								const isRanked1v1 = this.ranked && format === "1v1" && sides.leftFrontM?.meta?.userId && sides.rightFrontM?.meta?.userId;
@@ -1434,8 +1437,8 @@ class GameRoom {
 										winnerSide,
 										winScore,
 										forfeit: false,
-										leftStats: rawStats?.left || null,
-										rightStats: rawStats?.right || null
+										leftStats: statsSummary?.left || null,
+										rightStats: statsSummary?.right || null
 									});
 									if (recorded?.eloResult) eloResult = recorded.eloResult;
 								}
@@ -1559,24 +1562,33 @@ class GameRoom {
 			return;
 		}
 
-		// Active player left during live match -> forfeit loss ONLY for Ranked 1v1 if score != 0-0
+		// Active player left during live match -> forfeit victory + show match summary to remaining players
+		let forfeitPayload = null;
 		let forfeitMsg = "";
 		if (this.phase === "playing" && !this.matchOverSent) {
+			this.matchOverSent = true;
 			const scores = this.headlessGame
 				? this.headlessGame.getScores()
 				: { p1Score: this.prevP1Score, p2Score: this.prevP2Score };
 			const p1Score = scores.p1Score | 0; // Right
 			const p2Score = scores.p2Score | 0; // Left
 			const hasScored = p1Score > 0 || p2Score > 0;
-			const format = this.getMatchFormat();
+			const format = this.getMatchFormat() || "1v1";
 			const sides = this._getSidesMap();
+			const rawStats = this.headlessGame?.getMatchStats?.() || null;
+			const statsSummary = this._buildMatchStatsSummary(rawStats, sides, format);
 
+			const leaverSide = sides.leftTeam.includes(member) ? "left" : "right";
+			const winnerSide = leaverSide === "left" ? "right" : "left";
+			const winner = winnerSide === "right" ? 1 : 2;
+			const winnerName = winnerSide === "left" ? sides.leftName : sides.rightName;
+
+			let eloResult = null;
+			let isRankedCounted = false;
 			if (this.ranked && format === "1v1") {
 				const otherPlayer = member === sides.leftFrontM ? sides.rightFrontM : sides.leftFrontM;
 				if (hasScored && otherPlayer && sides.leftFrontM?.meta?.userId && sides.rightFrontM?.meta?.userId) {
-					this.matchOverSent = true;
-					const winnerSide = otherPlayer === sides.leftFrontM ? "left" : "right";
-					const rawStats = this.headlessGame?.getMatchStats?.() || null;
+					isRankedCounted = true;
 					const recorded = this.onMatchComplete?.({
 						leftUserId: sides.leftFrontM.meta.userId,
 						leftName: sides.leftName,
@@ -1587,18 +1599,37 @@ class GameRoom {
 						winnerSide,
 						winScore: RANKED_SETTINGS.winScore,
 						forfeit: true,
-						leftStats: rawStats?.left || null,
-						rightStats: rawStats?.right || null
+						leftStats: statsSummary?.left || null,
+						rightStats: statsSummary?.right || null
 					});
-					const eloInfo = recorded?.eloResult;
-					const wDelta = winnerSide === "left" ? eloInfo?.left?.delta : eloInfo?.right?.delta;
-					forfeitMsg = `${member.meta.name} left (${p2Score}–${p1Score}). ${otherPlayer.meta.name} wins by forfeit${Number.isFinite(wDelta) ? ` (+${wDelta} Elo)` : ""}!`;
+					eloResult = recorded?.eloResult || null;
+					const wDelta = winnerSide === "left" ? eloResult?.left?.delta : eloResult?.right?.delta;
+					forfeitMsg = `${member.meta.name} left the match — ${winnerName} wins by forfeit${Number.isFinite(wDelta) ? ` (+${wDelta} Elo)` : ""}!`;
 				} else {
 					forfeitMsg = `${member.meta.name} left at 0–0. Ranked match not counted.`;
 				}
 			} else {
-				forfeitMsg = `${member.meta.name} left the match.`;
+				forfeitMsg = `${member.meta.name} left the match — ${winnerName} wins by forfeit!`;
 			}
+
+			forfeitPayload = {
+				type: "match-over",
+				winner,
+				winnerSide,
+				winnerName,
+				ranked: Boolean(isRankedCounted),
+				format,
+				leftName: sides.leftName,
+				rightName: sides.rightName,
+				p1Score,
+				p2Score,
+				winScore: this.getEffectiveSettings().winScore,
+				stats: statsSummary,
+				eloResult,
+				forfeit: true,
+				forfeitReason: forfeitMsg,
+				roomClosed: isHost
+			};
 		}
 
 		const wasMatchPhase = this.phase === "playing" || this.phase === "gameover";
@@ -1615,10 +1646,14 @@ class GameRoom {
 			const closeReason = forfeitMsg || "Host closed the room.";
 			for (const other of this.members.values()) {
 				this.onDetachSocket?.(other.ws);
-				this._sendJson(other.ws, {
-					type: "opponent-left",
-					reason: closeReason
-				});
+				if (forfeitPayload) {
+					this._sendJson(other.ws, forfeitPayload);
+				} else {
+					this._sendJson(other.ws, {
+						type: "opponent-left",
+						reason: closeReason
+					});
+				}
 			}
 			this.members.clear();
 			this.seats = { redFront: null, redBack: null, blueFront: null, blueBack: null };
@@ -1626,7 +1661,6 @@ class GameRoom {
 			return;
 		}
 
-		this.phase = "waiting";
 		for (const m of this.members.values()) {
 			m.ready = m.seat === "play" && m.ws === this.hostWs;
 			m.away = false;
@@ -1634,6 +1668,16 @@ class GameRoom {
 			m.jump = false;
 			m.seq = -1;
 		}
+
+		if (forfeitPayload) {
+			this.phase = "gameover";
+			this._broadcastJson(forfeitPayload);
+			this._broadcastRoomState();
+			this.onStateChange?.();
+			return;
+		}
+
+		this.phase = "waiting";
 		this._updatePhaseFromSlots();
 
 		if (wasMatchPhase) {

@@ -1,12 +1,12 @@
 # Basket Random Online
 
-Real-time online multiplayer basketball powered by a server-authoritative 60 Hz Box2D physics simulation and WebSockets.
+Real-time online multiplayer host for Basket Random.
 
 **Play online:** [https://khhoo0902.github.io/BasketRandomOnline/](https://khhoo0902.github.io/BasketRandomOnline/)
 
 ## Features
 
-- **Multiplayer Modes**: Play **1v1**, **1v2**, or **2v2** in public/private rooms, or join as a **Spectator** with live floating emoji reactions.
+- **Multiplayer Modes**: Play **1v1**, **1v2**, or **2v2** in public/private rooms, or join as a **Spectator**.
 - **Ranked 1v1 & Elo Tiers**: Competitive First-to-10 matches with 10 rank tiers (*Rookie* → *Master*), global leaderboard, and full match history.
 - **Custom Rooms**: Configure target score, halftime side switching, characters, arm lengths, courts, balls, and hoops.
 - **Live Match Stats & Performance Score (PS)**: Tracks Long Goals (`LG`), Short Goals (`SG`), Assists (`AST`), Steals (`STL`), Blocks (`BLK`), Rebounds (`REB`), Turnovers (`TO`), and Own Goals (`OG`).

@@ -461,7 +461,7 @@ class GameRoom {
 		let seat = "spectate";
 		let notice = "";
 
-		if (preferredSeat !== "spectate" && (this.phase === "waiting" || this.phase === "room")) {
+		if (preferredSeat !== "spectate" && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			if (SEAT_KEYS.includes(preferredSeat) && !this.seats[preferredSeat]) {
 				if (this.ranked && (isGuest || preferredSeat === "redBack" || preferredSeat === "blueBack")) {
 					seatKey = null;
@@ -574,7 +574,7 @@ class GameRoom {
 	}
 
 	setSeat(ws, targetSeat) {
-		if (this.closed || (this.phase !== "waiting" && this.phase !== "room")) return;
+		if (this.closed || (this.phase !== "waiting" && this.phase !== "room" && this.phase !== "gameover")) return;
 		const member = this.members.get(ws);
 		if (!member) return;
 
@@ -588,6 +588,7 @@ class GameRoom {
 			if (curKey) this.seats[curKey] = null;
 			member.seat = "spectate";
 			member.ready = false;
+			member.rematchReady = false;
 			member.jump = false;
 			this._updatePhaseFromSlots();
 			this._broadcastRoomState();
@@ -631,6 +632,7 @@ class GameRoom {
 		this.seats[desiredKey] = member;
 		member.seat = "play";
 		member.ready = ws === this.hostWs ? true : false;
+		member.rematchReady = false;
 		this._updatePhaseFromSlots();
 		this._broadcastRoomState();
 		this.onStateChange?.();
@@ -819,7 +821,7 @@ class GameRoom {
 			return;
 		}
 
-		if (msg.type === "set-seat" && (this.phase === "waiting" || this.phase === "room")) {
+		if (msg.type === "set-seat" && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			this.setSeat(ws, String(msg.seat || "spectate"));
 			return;
 		}
@@ -912,6 +914,7 @@ class GameRoom {
 				this._broadcastJson({
 					type: "emote",
 					spectator: true,
+					senderId: member.id,
 					emoji,
 					senderName: member.meta?.name || "Spectator"
 				});
@@ -1111,16 +1114,20 @@ class GameRoom {
 		this.currentRoundConfig = roundConfig;
 
 		let halftimeSwitch = false;
+		let bannerFreezeMs = 0;
 		if (resetScores) {
 			this.prevP1Score = 0;
 			this.prevP2Score = 0;
 			this.pendingFlipSide = null;
+			bannerFreezeMs = 2200;
+			this.halftimeFreezeUntilMs = performance.now() + bannerFreezeMs;
 		} else {
 			if (this.pendingHalftimeSwap) {
 				halftimeSwitch = true;
 				this.halftimeSwapped = true;
 				this.pendingHalftimeSwap = false;
-				this.halftimeFreezeUntilMs = performance.now() + 2600;
+				bannerFreezeMs = 2600;
+				this.halftimeFreezeUntilMs = performance.now() + bannerFreezeMs;
 				this.swapTeams = !this.swapTeams;
 				const tmp = this.prevP1Score;
 				this.prevP1Score = this.prevP2Score;
@@ -1186,7 +1193,8 @@ class GameRoom {
 				rightRttMs,
 				roundConfig,
 				halftimeSwitch,
-				halftimeFreezeMs: halftimeSwitch ? 2600 : 0,
+				halftimeFreezeMs: halftimeSwitch ? bannerFreezeMs : 0,
+				bannerFreezeMs,
 				colorsSwapped: Boolean(this.halftimeSwapped),
 				yourSeat: member.seat,
 				yourSide,
@@ -1197,7 +1205,7 @@ class GameRoom {
 
 	_buildMatchStatsSummary(rawStats, sides, format) {
 		if (!rawStats) return null;
-		const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, blocks: 0, turnovers: 0 };
+		const emptyStat = { longGoals: 0, shortGoals: 0, rebounds: 0, assists: 0, steals: 0, blocks: 0, turnovers: 0, ownGoals: 0 };
 		const getPStat = (member) => {
 			const base = (member && rawStats.players?.[member.id]) || emptyStat;
 			return { ...base, ps: computePerformanceScore(base) };

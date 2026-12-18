@@ -243,6 +243,7 @@ const myStatStl = document.getElementById("my-stat-stl");
 const myStatBlk = document.getElementById("my-stat-blk");
 const myStatReb = document.getElementById("my-stat-reb");
 const myStatTo = document.getElementById("my-stat-to");
+const myStatOg = document.getElementById("my-stat-og");
 const profileNicknameForm = document.getElementById("profile-nickname-form");
 const profileNicknameInput = document.getElementById("profile-nickname-input");
 const logoutBtn = document.getElementById("logout-btn");
@@ -345,6 +346,7 @@ const vpStatStl = document.getElementById("vp-stat-stl");
 const vpStatBlk = document.getElementById("vp-stat-blk");
 const vpStatReb = document.getElementById("vp-stat-reb");
 const vpStatTo = document.getElementById("vp-stat-to");
+const vpStatOg = document.getElementById("vp-stat-og");
 const vpAddFriendBtn = document.getElementById("vp-add-friend-btn");
 const vpHistoryList = document.getElementById("vp-history-list");
 
@@ -631,6 +633,7 @@ function renderMyProfileSummary(u) {
 	if (myStatBlk) myStatBlk.textContent = String(st.blocks | 0);
 	myStatReb.textContent = String(st.rebounds | 0);
 	myStatTo.textContent = String(st.turnovers | 0);
+	if (myStatOg) myStatOg.textContent = String(st.ownGoals | 0);
 	if (document.activeElement !== profileNicknameInput) {
 		profileNicknameInput.value = u.nickname;
 	}
@@ -1017,7 +1020,7 @@ function renderMatchHistoryList(container, list) {
 
 		const sub = document.createElement("div");
 		sub.className = "row-sub";
-		sub.textContent = `First to ${m.winScore}${m.forfeit ? " · Forfeit" : ""} · PS ${m.yourPs ?? 0} · ${timeAgo(m.playedAt)} ago`;
+		sub.textContent = `First to ${m.winScore}${m.forfeit ? " · Forfeit" : ""} · ${timeAgo(m.playedAt)} ago`;
 		main.append(title, sub);
 
 		if (m.yourStats) {
@@ -1031,7 +1034,8 @@ function renderMatchHistoryList(container, list) {
 				`STL ${s.steals | 0}`,
 				`BLK ${s.blocks | 0}`,
 				`REB ${s.rebounds | 0}`,
-				`TO ${s.turnovers | 0}`
+				`TO ${s.turnovers | 0}`,
+				`OG ${s.ownGoals | 0}`
 			]) {
 				const p = document.createElement("span");
 				p.className = "mini-stat-pill";
@@ -1043,11 +1047,15 @@ function renderMatchHistoryList(container, list) {
 
 		const actions = document.createElement("div");
 		actions.className = "row-actions";
+		const psPill = document.createElement("span");
+		psPill.className = "history-ps-pill";
+		psPill.title = "Performance Score";
+		psPill.textContent = `PS ${m.yourPs ?? 0}`;
 		const delta = Number(m.eloDelta || 0);
 		const deltaPill = document.createElement("span");
 		deltaPill.className = `elo-delta-pill ${delta >= 0 ? "is-gain" : "is-loss"}`;
 		deltaPill.textContent = `${delta >= 0 ? "+" : ""}${delta}`;
-		actions.appendChild(deltaPill);
+		actions.append(psPill, deltaPill);
 
 		row.append(main, actions);
 		container.appendChild(row);
@@ -1087,6 +1095,7 @@ async function openPlayerProfileModal(userId) {
 	if (vpStatBlk) vpStatBlk.textContent = String(st.blocks | 0);
 	vpStatReb.textContent = String(st.rebounds | 0);
 	vpStatTo.textContent = String(st.turnovers | 0);
+	if (vpStatOg) vpStatOg.textContent = String(st.ownGoals | 0);
 
 	if (brOnline.user && res.friendStatus === "none") {
 		vpAddFriendBtn.hidden = false;
@@ -2164,9 +2173,10 @@ const uiBridge = {
 
 			const colHead = document.createElement("div");
 			colHead.className = "boxscore-grid is-head";
-			for (const h of ["Player", "LG", "SG", "AST", "STL", "BLK", "REB", "TO", "PS"]) {
+			for (const h of ["Player", "LG", "SG", "AST", "STL", "BLK", "REB", "TO", "OG", "PS"]) {
 				const s = document.createElement("span");
-				s.className = h === "Player" ? "" : "boxscore-num";
+				s.className = h === "Player" ? "" : (h === "PS" ? "boxscore-ps-head" : "boxscore-num");
+				if (h === "PS") s.title = "Performance Score (Overall)";
 				s.textContent = h;
 				colHead.appendChild(s);
 			}
@@ -2193,7 +2203,7 @@ const uiBridge = {
 				}
 				row.appendChild(pCell);
 
-				for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.blocks, p.rebounds, p.turnovers]) {
+				for (const val of [p.longGoals, p.shortGoals, p.assists, p.steals, p.blocks, p.rebounds, p.turnovers, p.ownGoals]) {
 					const c = document.createElement("span");
 					c.className = "boxscore-num";
 					c.textContent = String(val | 0);
@@ -2201,6 +2211,7 @@ const uiBridge = {
 				}
 				const psCell = document.createElement("span");
 				psCell.className = "boxscore-ps";
+				psCell.title = "Performance Score (Overall)";
 				psCell.textContent = String(p.ps ?? 0);
 				row.appendChild(psCell);
 				return row;
@@ -2314,21 +2325,22 @@ const uiBridge = {
 		}
 		const item = document.createElement("div");
 		item.className = "spectator-reaction-item";
-		const rx = 2 + Math.round(Math.random() * 20);
-		const swayA = Math.round((Math.random() - 0.5) * 18);
-		const swayB = Math.round((Math.random() - 0.5) * 22);
-		const swayC = Math.round((Math.random() - 0.5) * 18);
+		const rx = 4 + Math.round(Math.random() * 18);
+		const sway = (Math.random() < 0.5 ? -1 : 1) * (5 + Math.round(Math.random() * 5));
+		const swayDur = (1.1 + Math.random() * 0.5).toFixed(2);
 		item.style.setProperty("--rx", `${rx}px`);
-		item.style.setProperty("--sway-a", `${swayA}px`);
-		item.style.setProperty("--sway-b", `${swayB}px`);
-		item.style.setProperty("--sway-c", `${swayC}px`);
-		item.appendChild(createEmoteNode(emoji));
+		item.style.setProperty("--sway", `${sway}px`);
+		item.style.setProperty("--sway-dur", `${swayDur}s`);
+		const bob = document.createElement("div");
+		bob.className = "spectator-reaction-bob";
+		bob.appendChild(createEmoteNode(emoji));
+		item.appendChild(bob);
 		spectatorReactionLayer.appendChild(item);
 		const cleanup = () => {
 			item.remove();
 		};
 		item.addEventListener("animationend", cleanup, { once: true });
-		setTimeout(cleanup, 2500);
+		setTimeout(cleanup, 2700);
 	},
 	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false) {
 		if (isSpectator) {

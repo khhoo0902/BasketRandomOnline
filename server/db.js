@@ -36,7 +36,8 @@ const STAT_WEIGHTS = {
 	steals: 1.25,
 	blocks: 0.8,
 	rebounds: 0.5,
-	turnovers: -1.0
+	turnovers: -1.0,
+	ownGoals: -1.5
 };
 
 function emptyStats() {
@@ -47,7 +48,8 @@ function emptyStats() {
 		assists: 0,
 		steals: 0,
 		blocks: 0,
-		turnovers: 0
+		turnovers: 0,
+		ownGoals: 0
 	};
 }
 
@@ -60,7 +62,8 @@ function normalizeStats(raw) {
 		assists: Math.max(0, s.assists | 0),
 		steals: Math.max(0, s.steals | 0),
 		blocks: Math.max(0, s.blocks | 0),
-		turnovers: Math.max(0, s.turnovers | 0)
+		turnovers: Math.max(0, s.turnovers | 0),
+		ownGoals: Math.max(0, s.ownGoals | 0)
 	};
 }
 
@@ -73,7 +76,8 @@ function computePerformanceScore(raw) {
 		s.assists * STAT_WEIGHTS.assists +
 		s.steals * STAT_WEIGHTS.steals +
 		s.rebounds * STAT_WEIGHTS.rebounds +
-		s.turnovers * STAT_WEIGHTS.turnovers;
+		s.turnovers * STAT_WEIGHTS.turnovers +
+		s.ownGoals * STAT_WEIGHTS.ownGoals;
 	return Math.round(ps * 100) / 100;
 }
 
@@ -526,7 +530,8 @@ class JsonStore {
 				assists: cur.assists + s.assists,
 				steals: cur.steals + s.steals,
 				blocks: cur.blocks + s.blocks,
-				turnovers: cur.turnovers + s.turnovers
+				turnovers: cur.turnovers + s.turnovers,
+				ownGoals: cur.ownGoals + s.ownGoals
 			};
 		};
 

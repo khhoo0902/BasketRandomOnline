@@ -245,7 +245,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 			assists: 0,
 			steals: 0,
 			blocks: 0,
-			turnovers: 0
+			turnovers: 0,
+			ownGoals: 0
 		};
 	}
 
@@ -292,6 +293,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		releaseX: null,
 		releaseSide: null,
 		releasePlayerId: null,
+		lastContactSide: null,
+		lastContactPlayerId: null,
 		rimHitActive: false,
 		shotBlockedThisFlight: false,
 		prevBallVx: 0,
@@ -325,6 +328,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		roundTracker.releaseX = null;
 		roundTracker.releaseSide = null;
 		roundTracker.releasePlayerId = null;
+		roundTracker.lastContactSide = null;
+		roundTracker.lastContactPlayerId = null;
 		roundTracker.rimHitActive = false;
 		roundTracker.shotBlockedThisFlight = false;
 		roundTracker.prevBallVx = 0;
@@ -1103,6 +1108,8 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.releaseX = bx;
 							roundTracker.releaseSide = newSide;
 							roundTracker.releasePlayerId = newPid;
+							roundTracker.lastContactSide = newSide;
+							roundTracker.lastContactPlayerId = newPid;
 							if (roundTracker.curHeldTicks >= 8) {
 								roundTracker.lastEstablishedWho = who;
 								roundTracker.lastEstablishedSide = newSide;
@@ -1122,6 +1129,34 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 						roundTracker.ballFreeTicks++;
 						if (by >= 145 || (soundBitsThisTick & 16)) {
 							roundTracker.ballHitGround = true;
+						}
+						if (roundTracker.hasPrevBallVel) {
+							const dvAll = Math.hypot(bvx - roundTracker.prevBallVx, bvy - roundTracker.prevBallVy);
+							if (dvAll >= 16) {
+								const allWhos = [0, 2, 3, 4];
+								let bestContactDist = 24;
+								let bestContactWho = -1;
+								for (let ci = 0; ci < 4; ci++) {
+									for (const pIdx of [ci, 4 + ci]) {
+										let inst = cachedRefs.parts[pIdx];
+										if (!isInstAlive(inst)) {
+											inst = publicRuntime.objects?.[PART_NAMES[pIdx]]?.getFirstInstance?.() || null;
+											cachedRefs.parts[pIdx] = inst;
+										}
+										if (isInstAlive(inst)) {
+											const dist = Math.hypot(inst.x - bx, inst.y - by);
+											if (dist <= bestContactDist) {
+												bestContactDist = dist;
+												bestContactWho = allWhos[ci];
+											}
+										}
+									}
+								}
+								if (bestContactWho !== -1) {
+									roundTracker.lastContactSide = whoToSide(bestContactWho);
+									roundTracker.lastContactPlayerId = whoToPlayerId(bestContactWho);
+								}
+							}
 						}
 						if (
 							!roundTracker.shotBlockedThisFlight &&
@@ -1196,23 +1231,29 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					roundTracker.pendingSteal = null;
 
 					const ball = getActiveBall();
-					const shotX = roundTracker.releaseSide === scoringSide && Number.isFinite(roundTracker.releaseX)
-						? roundTracker.releaseX
-						: (ball ? ball.x : 145);
-					const isLong = scoringSide === "left" ? shotX <= 145 : shotX >= 145;
-					if (isLong) matchStats[scoringSide].longGoals++;
-					else matchStats[scoringSide].shortGoals++;
+					const concedingSide = scoringSide === "left" ? "right" : "left";
+					if (roundTracker.lastContactSide === concedingSide && roundTracker.lastContactPlayerId) {
+						matchStats[concedingSide].ownGoals++;
+						ensurePlayerStats(roundTracker.lastContactPlayerId).ownGoals++;
+					} else {
+						const shotX = roundTracker.releaseSide === scoringSide && Number.isFinite(roundTracker.releaseX)
+							? roundTracker.releaseX
+							: (ball ? ball.x : 145);
+						const isLong = scoringSide === "left" ? shotX <= 145 : shotX >= 145;
+						if (isLong) matchStats[scoringSide].longGoals++;
+						else matchStats[scoringSide].shortGoals++;
 
-					const scorerPid =
-						(roundTracker.releaseSide === scoringSide && roundTracker.releasePlayerId) ||
-						(roundTracker.lastEstablishedSide === scoringSide && roundTracker.lastEstablishedPlayerId) ||
-						whoToPlayerId(scoringSide === "right" ? 0 : 3);
-					ensurePlayerStats(scorerPid)[isLong ? "longGoals" : "shortGoals"]++;
+						const scorerPid =
+							(roundTracker.releaseSide === scoringSide && roundTracker.releasePlayerId) ||
+							(roundTracker.lastEstablishedSide === scoringSide && roundTracker.lastEstablishedPlayerId) ||
+							whoToPlayerId(scoringSide === "right" ? 0 : 3);
+						ensurePlayerStats(scorerPid)[isLong ? "longGoals" : "shortGoals"]++;
 
-					if (roundTracker.possSide === scoringSide && roundTracker.possWhos && roundTracker.possWhos.size >= 2) {
-						matchStats[scoringSide].assists++;
-						if (roundTracker.possLastOtherPid) {
-							ensurePlayerStats(roundTracker.possLastOtherPid).assists++;
+						if (roundTracker.possSide === scoringSide && roundTracker.possWhos && roundTracker.possWhos.size >= 2) {
+							matchStats[scoringSide].assists++;
+							if (roundTracker.possLastOtherPid) {
+								ensurePlayerStats(roundTracker.possLastOtherPid).assists++;
+							}
 						}
 					}
 				}

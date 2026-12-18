@@ -1107,6 +1107,12 @@ class BasketRandomOnline {
 
 	sendEmote(emoji) {
 		if (this.phase !== "playing" || !this.peer.connected) return;
+		if (this.isSpectator) {
+			const now = performance.now();
+			if (now - (this._lastSpecEmoteMs || 0) < 450) return;
+			this._lastSpecEmoteMs = now;
+			this.ui?.spawnSpectatorReaction?.(emoji);
+		}
 		this.peer.sendEmote(emoji);
 	}
 
@@ -1429,6 +1435,7 @@ class BasketRandomOnline {
 			const emoji = String(msg.emoji || "");
 			if (!emoji) return;
 			if (msg.spectator) {
+				if (msg.senderId && msg.senderId === this.myMemberId) return;
 				this.ui?.spawnSpectatorReaction?.(emoji);
 				return;
 			}
@@ -1556,7 +1563,8 @@ class BasketRandomOnline {
 		this.winScore = msg.winScore || 5;
 		this.activeRoundConfig = msg.roundConfig || null;
 		this.colorsSwapped = Boolean(msg.colorsSwapped);
-		this.halftimeFreezeUntilMs = msg.halftimeSwitch ? performance.now() + (msg.halftimeFreezeMs || 2600) : 0;
+		const freezeMs = Number(msg.bannerFreezeMs || msg.halftimeFreezeMs || 0);
+		this.halftimeFreezeUntilMs = freezeMs > 0 ? performance.now() + freezeMs : 0;
 
 		gv.p1Score = msg.p1Score | 0;
 		gv.p2Score = msg.p2Score | 0;
@@ -1625,7 +1633,7 @@ class BasketRandomOnline {
 			this.ui?.showHalftimeNotice?.({
 				badge: this.ranked ? "RANKED 1V1" : `${(this.matchFormat || "1v1").toUpperCase()} MATCH`,
 				title: `FIRST TO ${this.winScore} WINS`,
-				durationMs: 2200
+				durationMs: msg.bannerFreezeMs || 2200
 			});
 		}
 
@@ -2267,7 +2275,7 @@ class BasketRandomOnline {
 		};
 
 		window.addEventListener("keydown", (e) => {
-			if (this.phase !== "playing" || this.isTabPaused() || this.isSpectator) return;
+			if (this.phase !== "playing" || this.isTabPaused()) return;
 			if (isBlockedKeyTarget(e.target)) return;
 
 			if (e.code >= "Digit1" && e.code <= "Digit6") {
@@ -2277,6 +2285,8 @@ class BasketRandomOnline {
 					return;
 				}
 			}
+
+			if (this.isSpectator) return;
 
 			if (isJumpKey(e)) {
 				const activeEl = document.activeElement;

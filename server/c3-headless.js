@@ -299,6 +299,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		lastContactX: null,
 		lastContactWasDeflection: false,
 		rimHitActive: false,
+		anyRimHit: false,
 		shotBlockedThisFlight: false,
 		flightBlock: null,
 		prevBallVx: 0,
@@ -342,6 +343,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		roundTracker.lastContactX = null;
 		roundTracker.lastContactWasDeflection = false;
 		roundTracker.rimHitActive = false;
+		roundTracker.anyRimHit = false;
 		roundTracker.shotBlockedThisFlight = false;
 		roundTracker.flightBlock = null;
 		roundTracker.prevBallVx = 0;
@@ -1037,14 +1039,16 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 					}
 
 					// Rim hit detection: bellsoc (256) or metal (8) near hoop height (y < 112), only when ball is free in flight
-					// Only count as a reboundable rim hit when it hits the opponent's rim (not the shooter's own rim)
+					// Only count as a reboundable rim hit when it hits the opponent's rim (not the shooter's own rim).
+					// Do NOT clear the assist chain here — a shot that bounces off the rim/backboard and still goes in
+					// must still award the assist; any subsequent catch after a rim hit resets the chain via anyRimHit.
 					if (!isBallHeld && ((soundBitsThisTick & 256) || ((soundBitsThisTick & 8) && by < 112))) {
+						roundTracker.anyRimHit = true;
 						const rimSide = bx < 145 ? "left" : "right";
 						const shooterSide = roundTracker.lastContactSide || roundTracker.releaseSide;
 						if (shooterSide && shooterSide !== rimSide) {
 							roundTracker.rimHitActive = true;
 						}
-						clearAssistChain();
 					}
 
 					if (isBallHeld) {
@@ -1102,7 +1106,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 								roundTracker.flightBlock = null;
 							}
 
-							if (roundTracker.possSide !== newSide || wasRimRebound || who === roundTracker.possPrevWho) {
+							if (roundTracker.possSide !== newSide || wasRimRebound || roundTracker.anyRimHit || who === roundTracker.possPrevWho) {
 								roundTracker.possSide = newSide;
 								roundTracker.possWhos = new Set([who]);
 								roundTracker.possPrevWho = who;
@@ -1116,6 +1120,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 								roundTracker.possWhos = new Set([prevPasserWho, who]);
 							}
 
+							roundTracker.anyRimHit = false;
 							roundTracker.shotBlockedThisFlight = false;
 							if (!wasCatchBlock) {
 								roundTracker.flightBlock = null;
@@ -1161,7 +1166,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.curHeldTicks = 0;
 						}
 						roundTracker.ballFreeTicks++;
-						if (by >= 145 || (soundBitsThisTick & 16)) {
+						if (by >= 145 || ((soundBitsThisTick & 16) && by >= 135)) {
 							roundTracker.ballHitGround = true;
 							clearAssistChain();
 						}

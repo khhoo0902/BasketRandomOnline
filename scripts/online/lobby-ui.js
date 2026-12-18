@@ -307,6 +307,7 @@ const halftimeBadge = document.getElementById("halftime-badge");
 const halftimeTitle = document.getElementById("halftime-title");
 const spectatorReactionLayer = document.getElementById("spectator-reaction-layer");
 let halftimeBannerTimer = null;
+let halftimeLeaveTimer = null;
 const nameTagEls = [
 	document.getElementById("tag-p1"),
 	document.getElementById("tag-p2"),
@@ -2299,14 +2300,25 @@ const uiBridge = {
 			clearTimeout(halftimeBannerTimer);
 			halftimeBannerTimer = null;
 		}
+		if (halftimeLeaveTimer) {
+			clearTimeout(halftimeLeaveTimer);
+			halftimeLeaveTimer = null;
+		}
 		const dur = Math.max(1200, Number(durationMs) || 2600);
 		if (halftimeBadge) halftimeBadge.textContent = badge;
 		if (halftimeTitle) halftimeTitle.textContent = title;
-		halftimeBanner.style.setProperty("--banner-dur", `${dur}ms`);
-		halftimeBanner.hidden = true;
-		void halftimeBanner.offsetWidth;
+		halftimeBanner.classList.remove("is-visible", "is-leaving");
 		halftimeBanner.hidden = false;
+		void halftimeBanner.offsetWidth;
+		halftimeBanner.classList.add("is-visible");
+		const leaveAt = Math.max(600, dur - 280);
+		halftimeLeaveTimer = setTimeout(() => {
+			halftimeBanner.classList.remove("is-visible");
+			halftimeBanner.classList.add("is-leaving");
+			halftimeLeaveTimer = null;
+		}, leaveAt);
 		halftimeBannerTimer = setTimeout(() => {
+			halftimeBanner.classList.remove("is-visible", "is-leaving");
 			halftimeBanner.hidden = true;
 			halftimeBannerTimer = null;
 		}, dur);
@@ -2316,7 +2328,14 @@ const uiBridge = {
 			clearTimeout(halftimeBannerTimer);
 			halftimeBannerTimer = null;
 		}
-		if (halftimeBanner) halftimeBanner.hidden = true;
+		if (halftimeLeaveTimer) {
+			clearTimeout(halftimeLeaveTimer);
+			halftimeLeaveTimer = null;
+		}
+		if (halftimeBanner) {
+			halftimeBanner.classList.remove("is-visible", "is-leaving");
+			halftimeBanner.hidden = true;
+		}
 	},
 	spawnSpectatorReaction(emoji) {
 		if (!spectatorReactionLayer || !emoji) return;
@@ -2342,12 +2361,24 @@ const uiBridge = {
 		item.addEventListener("animationend", cleanup, { once: true });
 		setTimeout(cleanup, 2700);
 	},
-	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false) {
+	updateRematchState(localReady, readyCount = 0, totalCount = 2, isSpectator = false, returnedNames = []) {
+		const returnedNote = returnedNames.length > 0
+			? `${returnedNames.join(", ")} returned to room.`
+			: "";
 		if (isSpectator) {
-			gameoverStatus.hidden = readyCount <= 0;
-			gameoverStatus.textContent = readyCount >= totalCount
-				? "Starting rematch..."
-				: `Rematch ${readyCount}/${totalCount}`;
+			if (readyCount >= totalCount) {
+				gameoverStatus.hidden = false;
+				gameoverStatus.textContent = "Starting rematch...";
+			} else if (readyCount > 0) {
+				gameoverStatus.hidden = false;
+				gameoverStatus.textContent = `Rematch ${readyCount}/${totalCount}`;
+			} else if (returnedNote) {
+				gameoverStatus.hidden = false;
+				gameoverStatus.textContent = returnedNote;
+			} else {
+				gameoverStatus.hidden = true;
+				gameoverStatus.textContent = "";
+			}
 			return;
 		}
 		if (localReady) {
@@ -2357,8 +2388,16 @@ const uiBridge = {
 			rematchBtn.disabled = false;
 			rematchBtn.textContent = readyCount > 0 ? `Rematch (${readyCount}/${totalCount})` : "Rematch";
 		}
-		gameoverStatus.hidden = readyCount < totalCount;
-		gameoverStatus.textContent = readyCount >= totalCount ? "Starting rematch..." : "";
+		if (readyCount >= totalCount) {
+			gameoverStatus.hidden = false;
+			gameoverStatus.textContent = "Starting rematch...";
+		} else if (returnedNote) {
+			gameoverStatus.hidden = false;
+			gameoverStatus.textContent = returnedNote;
+		} else {
+			gameoverStatus.hidden = true;
+			gameoverStatus.textContent = "";
+		}
 	},
 	onDisconnected(reason) {
 		if (spectatorReactionLayer) spectatorReactionLayer.textContent = "";

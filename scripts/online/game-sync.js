@@ -1088,10 +1088,7 @@ class BasketRandomOnline {
 
 	returnToRoom() {
 		if (this.phase !== "gameover" || !this.peer.connected) return;
-		if (this.isSpectator && !this.isHost) {
-			this._enterRoomFromMatch();
-			return;
-		}
+		this._enterRoomFromMatch();
 		this.peer.sendReliable("back-to-room", {});
 	}
 
@@ -1471,12 +1468,13 @@ class BasketRandomOnline {
 			} else if (msg.type === "rematch-state") {
 				if (this.phase !== "gameover") return;
 				const readyIds = Array.isArray(msg.readyIds) ? msg.readyIds : [];
+				const returnedNames = Array.isArray(msg.returnedNames) ? msg.returnedNames : [];
 				if (!this.isSpectator) {
 					this.localRematchReady = readyIds.includes(this.myMemberId);
 				}
 				this.rematchReadyCount = msg.readyCount | 0;
 				this.rematchTotalCount = msg.totalCount || Math.max(2, this.players.length);
-				this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount, this.rematchTotalCount, this.isSpectator);
+				this.ui?.updateRematchState?.(this.localRematchReady, this.rematchReadyCount, this.rematchTotalCount, this.isSpectator, returnedNames);
 			} else if (msg.type === "round-start") {
 				this._onServerRoundStart(msg);
 			} else if (msg.type === "goal-scored") {
@@ -1629,7 +1627,7 @@ class BasketRandomOnline {
 				title: "SWITCHING SIDES",
 				durationMs: msg.halftimeFreezeMs || 2600
 			});
-		} else if (msg.roundId === 1) {
+		} else if (msg.matchStart || msg.roundId === 1) {
 			this.ui?.showHalftimeNotice?.({
 				badge: this.ranked ? "RANKED 1V1" : `${(this.matchFormat || "1v1").toUpperCase()} MATCH`,
 				title: `FIRST TO ${this.winScore} WINS`,

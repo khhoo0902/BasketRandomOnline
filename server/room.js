@@ -283,7 +283,7 @@ class GameRoom {
 
 	canStartMatch() {
 		if (this.closed || this.startingMatch) return false;
-		if (this.phase !== "room" && this.phase !== "waiting") return false;
+		if (this.phase !== "room" && this.phase !== "waiting" && this.phase !== "gameover") return false;
 		const fmt = this.getMatchFormat();
 		if (!fmt) return false;
 		if (this.ranked && fmt !== "1v1") return false;
@@ -291,6 +291,7 @@ class GameRoom {
 		const seated = this.getSeatedPlayers();
 		const seenUsers = new Set();
 		for (const p of seated) {
+			if (p.inGameover) return false;
 			if (this.ranked && !p.meta?.userId) return false;
 			if (p.meta?.userId) {
 				if (seenUsers.has(p.meta.userId)) return false;
@@ -639,7 +640,7 @@ class GameRoom {
 	}
 
 	setRanked(ws, nextRanked) {
-		if (this.closed || ws !== this.hostWs || (this.phase !== "waiting" && this.phase !== "room")) return;
+		if (this.closed || ws !== this.hostWs || (this.phase !== "waiting" && this.phase !== "room" && this.phase !== "gameover")) return;
 		const wantRanked = Boolean(nextRanked);
 		if (wantRanked === this.ranked) return;
 
@@ -805,7 +806,7 @@ class GameRoom {
 		const isHost = ws === this.hostWs;
 		this.touch();
 
-		if (msg.type === "update-settings" && isHost && (this.phase === "waiting" || this.phase === "room")) {
+		if (msg.type === "update-settings" && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			if (this.ranked) {
 				this._sendJson(ws, { type: "notice", message: "Settings are locked to First to 10 in Ranked mode." });
 				return;
@@ -816,7 +817,7 @@ class GameRoom {
 			return;
 		}
 
-		if (msg.type === "set-ranked" && isHost && (this.phase === "waiting" || this.phase === "room")) {
+		if (msg.type === "set-ranked" && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			this.setRanked(ws, Boolean(msg.ranked));
 			return;
 		}
@@ -826,7 +827,7 @@ class GameRoom {
 			return;
 		}
 
-		if ((msg.type === "kick-member" || msg.type === "kick-guest") && isHost && (this.phase === "waiting" || this.phase === "room")) {
+		if ((msg.type === "kick-member" || msg.type === "kick-guest") && isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
 			let target = null;
 			if (msg.memberId) {
 				for (const m of this.members.values()) {
@@ -853,13 +854,14 @@ class GameRoom {
 			return;
 		}
 
-		if (msg.type === "room-ready" && member.seat === "play" && !isHost && (this.phase === "waiting" || this.phase === "room")) {
+		if (msg.type === "room-ready" && member.seat === "play" && !isHost && (this.phase === "waiting" || this.phase === "room" || this.phase === "gameover")) {
+			member.inGameover = false;
 			member.ready = !member.ready;
 			this._broadcastRoomState();
 			return;
 		}
 
-		if (msg.type === "start-match" && isHost && (this.phase === "room" || this.phase === "waiting")) {
+		if (msg.type === "start-match" && isHost && (this.phase === "room" || this.phase === "waiting" || this.phase === "gameover")) {
 			if (!this.getMatchFormat()) {
 				this._sendJson(ws, { type: "notice", message: "Need at least 1 player on both Red and Blue teams." });
 				return;
@@ -873,7 +875,13 @@ class GameRoom {
 				return;
 			}
 			if (!this.canStartMatch()) {
-				this._sendJson(ws, { type: "notice", message: "Waiting for all players to press Ready." });
+				const stillViewing = this.getSeatedPlayers().some((p) => p.inGameover);
+				this._sendJson(ws, {
+					type: "notice",
+					message: stillViewing
+						? "Waiting for all players to return to the room and press Ready."
+						: "Waiting for all players to press Ready."
+				});
 				return;
 			}
 			await this._startMatch(false);
@@ -885,11 +893,13 @@ class GameRoom {
 			member.rematchReady = true;
 			const seated = this.getSeatedPlayers();
 			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
+			const returnedNames = seated.filter((m) => !m.inGameover).map((m) => m.meta?.name || "Player");
 			this._broadcastJson({
 				type: "rematch-state",
 				readyIds,
 				readyCount: readyIds.length,
-				totalCount: seated.length
+				totalCount: seated.length,
+				returnedNames
 			});
 			if (seated.length >= 2 && readyIds.length === seated.length && !this.startingMatch) {
 				await this._startMatch(true);
@@ -898,8 +908,26 @@ class GameRoom {
 		}
 
 		if (msg.type === "back-to-room" && this.phase === "gameover") {
-			if (!isHost && member.seat !== "play") return;
-			this._returnAllToRoom();
+			member.inGameover = false;
+			member.rematchReady = false;
+			member.ready = member.seat === "play" && member.ws === this.hostWs;
+			const anyStillViewing = [...this.members.values()].some((m) => m.inGameover);
+			if (!anyStillViewing) {
+				this._finishGameoverToRoom();
+				return;
+			}
+			const seated = this.getSeatedPlayers();
+			const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
+			const returnedNames = seated.filter((m) => !m.inGameover).map((m) => m.meta?.name || "Player");
+			this._broadcastJson({
+				type: "rematch-state",
+				readyIds,
+				readyCount: readyIds.length,
+				totalCount: seated.length,
+				returnedNames
+			});
+			this._broadcastRoomState();
+			this.onStateChange?.();
 			return;
 		}
 
@@ -959,6 +987,29 @@ class GameRoom {
 		}
 	}
 
+	_finishGameoverToRoom() {
+		this._stopLoop();
+		this._destroyHeadless();
+		this.phase = "room";
+		this.pendingFlipSide = null;
+		this.halftimeSwapped = false;
+		this.pendingHalftimeSwap = false;
+		this.halftimeFreezeUntilMs = 0;
+		for (const m of this.members.values()) {
+			m.inGameover = false;
+			m.rematchReady = false;
+			m.away = false;
+			m.jump = false;
+			m.seq = -1;
+			if (m.ws === this.hostWs) {
+				m.ready = m.seat === "play";
+			}
+		}
+		this._updatePhaseFromSlots();
+		this._broadcastRoomState();
+		this.onStateChange?.();
+	}
+
 	_returnAllToRoom() {
 		this._stopLoop();
 		this._destroyHeadless();
@@ -968,6 +1019,7 @@ class GameRoom {
 		this.pendingHalftimeSwap = false;
 		this.halftimeFreezeUntilMs = 0;
 		for (const m of this.members.values()) {
+			m.inGameover = false;
 			m.ready = m.seat === "play" && m.ws === this.hostWs;
 			m.rematchReady = false;
 			m.away = false;
@@ -1069,6 +1121,7 @@ class GameRoom {
 
 			this.phase = "playing";
 			for (const m of this.members.values()) {
+				m.inGameover = false;
 				m.ready = false;
 				m.rematchReady = false;
 				m.away = false;
@@ -1192,6 +1245,7 @@ class GameRoom {
 				leftRttMs,
 				rightRttMs,
 				roundConfig,
+				matchStart: Boolean(resetScores),
 				halftimeSwitch,
 				halftimeFreezeMs: halftimeSwitch ? bannerFreezeMs : 0,
 				bannerFreezeMs,
@@ -1333,6 +1387,8 @@ class GameRoom {
 
 								this.phase = "gameover";
 								for (const m of this.members.values()) {
+									m.inGameover = true;
+									m.ready = m.seat === "play" && m.ws === this.hostWs;
 									m.jump = false;
 									m.rematchReady = false;
 								}
@@ -1520,8 +1576,9 @@ class GameRoom {
 			};
 		}
 
-		const wasMatchPhase = this.phase === "playing" || this.phase === "gameover";
-		if (wasMatchPhase) {
+		const wasPlaying = this.phase === "playing";
+		const wasGameover = this.phase === "gameover";
+		if (wasPlaying || wasGameover) {
 			this._stopLoop();
 			this._destroyHeadless();
 		}
@@ -1559,7 +1616,32 @@ class GameRoom {
 
 		if (forfeitPayload) {
 			this.phase = "gameover";
+			for (const m of this.members.values()) {
+				m.inGameover = true;
+			}
 			this._broadcastJson(forfeitPayload);
+			this._broadcastRoomState();
+			this.onStateChange?.();
+			return;
+		}
+
+		if (wasGameover) {
+			const anyStillViewing = [...this.members.values()].some((m) => m.inGameover);
+			if (!anyStillViewing) {
+				this.phase = "waiting";
+				this._updatePhaseFromSlots();
+			} else {
+				const seated = this.getSeatedPlayers();
+				const readyIds = seated.filter((m) => m.rematchReady).map((m) => m.id);
+				const returnedNames = seated.filter((m) => !m.inGameover).map((m) => m.meta?.name || "Player");
+				this._broadcastJson({
+					type: "rematch-state",
+					readyIds,
+					readyCount: readyIds.length,
+					totalCount: seated.length,
+					returnedNames
+				});
+			}
 			this._broadcastRoomState();
 			this.onStateChange?.();
 			return;
@@ -1568,7 +1650,7 @@ class GameRoom {
 		this.phase = "waiting";
 		this._updatePhaseFromSlots();
 
-		if (wasMatchPhase) {
+		if (wasPlaying) {
 			this._broadcastJson({
 				type: "match-aborted",
 				reason: forfeitMsg || `${member.meta.name} left the match.`

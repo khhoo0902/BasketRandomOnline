@@ -2735,7 +2735,8 @@ dialog[open]:has(.modal-wide) {
 	top: 50%;
 	left: 0;
 	right: 0;
-	transform: translateY(-50%);
+	transform: translateY(-50%) scale(0.92);
+	opacity: 0;
 	z-index: 68;
 	pointer-events: none;
 	display: flex;
@@ -2758,7 +2759,18 @@ dialog[open]:has(.modal-wide) {
 	backdrop-filter: blur(10px);
 	-webkit-backdrop-filter: blur(10px);
 	overflow: hidden;
-	animation: halftimeBannerSequence var(--banner-dur, 2.6s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	transition: opacity 220ms ease-out, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.halftime-banner.is-visible {
+	opacity: 1;
+	transform: translateY(-50%) scale(1);
+}
+
+.halftime-banner.is-leaving {
+	opacity: 0;
+	transform: translateY(-50%) scale(1.03);
+	transition: opacity 260ms ease-in, transform 260ms ease-in;
 }
 
 .halftime-banner[hidden] {
@@ -2790,29 +2802,6 @@ dialog[open]:has(.modal-wide) {
 	line-height: 1.05;
 	text-transform: uppercase;
 	text-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
-}
-
-@keyframes halftimeBannerSequence {
-	0% {
-		opacity: 0;
-		transform: translateY(-50%) scaleX(0.86) scaleY(0.8);
-	}
-	14% {
-		opacity: 1;
-		transform: translateY(-50%) scaleX(1.01) scaleY(1.02);
-	}
-	22% {
-		opacity: 1;
-		transform: translateY(-50%) scaleX(1) scaleY(1);
-	}
-	84% {
-		opacity: 1;
-		transform: translateY(-50%) scaleX(1) scaleY(1);
-	}
-	100% {
-		opacity: 0;
-		transform: translateY(-50%) scaleX(1.04) scaleY(0.94);
-	}
 }
 
 /* =========================================================

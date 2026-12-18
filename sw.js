@@ -1,4 +1,4 @@
-const CACHE_NAME = "br-online-v41";
+const CACHE_NAME = "br-online-v42";
 
 function isStaticAsset(pathname) {
 	return (

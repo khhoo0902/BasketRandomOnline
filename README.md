@@ -1,10 +1,8 @@
 # Basket Random Online
 
-Real-time online multiplayer lobby for Basket Random.
+Real-time online multiplayer lobby for Basket Random. The only one online server is located in Hong Kong. To get a low-latency experience, you can set up and deploy it to your own local host or online servers.
 
 **Play online:** [https://khhoo0902.github.io/BasketRandomOnline/](https://khhoo0902.github.io/BasketRandomOnline/)
-
-**(The only one server is located in Hong Kong)**
 
 ## Disclaimer
 

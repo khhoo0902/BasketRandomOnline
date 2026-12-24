@@ -302,6 +302,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		anyRimHit: false,
 		shotBlockedThisFlight: false,
 		flightBlock: null,
+		ownGoalCandidate: null,
 		prevBallVx: 0,
 		prevBallVy: 0,
 		hasPrevBallVel: false,
@@ -346,6 +347,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 		roundTracker.anyRimHit = false;
 		roundTracker.shotBlockedThisFlight = false;
 		roundTracker.flightBlock = null;
+		roundTracker.ownGoalCandidate = null;
 		roundTracker.prevBallVx = 0;
 		roundTracker.prevBallVy = 0;
 		roundTracker.hasPrevBallVel = false;
@@ -1051,6 +1053,24 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 						}
 					}
 
+					// Reset ownGoalCandidate on any non-allowed collision while the ball is free:
+					// only own rim (bellsoc/metal at y < 112) and own backboard (bup at y < 115 near own hoop) keep it armed.
+					if (!isBallHeld && roundTracker.ownGoalCandidate) {
+						const ogSide = roundTracker.ownGoalCandidate.side;
+						if ((soundBitsThisTick & 256) || (soundBitsThisTick & 8)) {
+							const rimSide = bx < 145 ? "left" : "right";
+							if (!(by < 112 && rimSide === ogSide)) {
+								roundTracker.ownGoalCandidate = null;
+							}
+						}
+						if (roundTracker.ownGoalCandidate && (soundBitsThisTick & 16)) {
+							const onOwnBackboard = by < 115 && (ogSide === "left" ? bx < 75 : bx > 215);
+							if (!onOwnBackboard) {
+								roundTracker.ownGoalCandidate = null;
+							}
+						}
+					}
+
 					if (isBallHeld) {
 						const newSide = whoToSide(who);
 						const newPid = whoToPlayerId(who);
@@ -1136,6 +1156,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.lastContactPlayerId = newPid;
 							roundTracker.lastContactX = bx;
 							roundTracker.lastContactWasDeflection = false;
+							roundTracker.ownGoalCandidate = { side: newSide, pid: newPid };
 						} else {
 							roundTracker.ballFreeTicks = 0;
 							roundTracker.ballHitGround = false;
@@ -1147,6 +1168,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 							roundTracker.lastContactPlayerId = newPid;
 							roundTracker.lastContactX = bx;
 							roundTracker.lastContactWasDeflection = false;
+							roundTracker.ownGoalCandidate = { side: newSide, pid: newPid };
 							if (roundTracker.curHeldTicks >= 8) {
 								roundTracker.flightBlock = null;
 								roundTracker.lastEstablishedWho = who;
@@ -1168,6 +1190,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 						roundTracker.ballFreeTicks++;
 						if (by >= 145 || ((soundBitsThisTick & 16) && by >= 135)) {
 							roundTracker.ballHitGround = true;
+							roundTracker.ownGoalCandidate = null;
 							clearAssistChain();
 						}
 						if (roundTracker.hasPrevBallVel && roundTracker.ballFreeTicks >= 2) {
@@ -1203,6 +1226,9 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 									roundTracker.lastContactPlayerId = whoToPlayerId(bestContactWho);
 									roundTracker.lastContactX = bx;
 									roundTracker.lastContactWasDeflection = true;
+									if (roundTracker.ownGoalCandidate && contactSide !== roundTracker.ownGoalCandidate.side) {
+										roundTracker.ownGoalCandidate = null;
+									}
 									if (roundTracker.possSide && contactSide !== roundTracker.possSide) {
 										clearAssistChain();
 									}
@@ -1249,6 +1275,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 									const defPid = whoToPlayerId(bestWho);
 									roundTracker.shotBlockedThisFlight = true;
 									roundTracker.flightBlock = { side: defSide, pid: defPid };
+									roundTracker.ownGoalCandidate = null;
 									matchStats[defSide].blocks++;
 									ensurePlayerStats(defPid).blocks++;
 									clearAssistChain();
@@ -1270,6 +1297,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 				if ((soundBitsThisTick & 64) && !roundTracker.oobRecorded && !roundTracker.goalRecorded) {
 					roundTracker.oobRecorded = true;
 					roundTracker.pendingSteal = null;
+					roundTracker.ownGoalCandidate = null;
 					if (
 						roundTracker.releaseSide &&
 						roundTracker.releasePlayerId &&
@@ -1296,15 +1324,16 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 
 					const ball = getActiveBall();
 					const concedingSide = scoringSide === "left" ? "right" : "left";
-					if (roundTracker.lastContactSide === concedingSide && roundTracker.lastContactPlayerId) {
-						if (roundTracker.flightBlock && roundTracker.flightBlock.side === concedingSide) {
-							matchStats[roundTracker.flightBlock.side].blocks = Math.max(0, matchStats[roundTracker.flightBlock.side].blocks - 1);
-							const bp = ensurePlayerStats(roundTracker.flightBlock.pid);
-							bp.blocks = Math.max(0, bp.blocks - 1);
-							roundTracker.flightBlock = null;
-						}
+					// Cancel any failed block on the conceding side if the ball still went in
+					if (roundTracker.flightBlock && roundTracker.flightBlock.side === concedingSide) {
+						matchStats[roundTracker.flightBlock.side].blocks = Math.max(0, matchStats[roundTracker.flightBlock.side].blocks - 1);
+						const bp = ensurePlayerStats(roundTracker.flightBlock.pid);
+						bp.blocks = Math.max(0, bp.blocks - 1);
+						roundTracker.flightBlock = null;
+					}
+					if (roundTracker.ownGoalCandidate && roundTracker.ownGoalCandidate.side === concedingSide && roundTracker.ownGoalCandidate.pid) {
 						matchStats[concedingSide].ownGoals++;
-						ensurePlayerStats(roundTracker.lastContactPlayerId).ownGoals++;
+						ensurePlayerStats(roundTracker.ownGoalCandidate.pid).ownGoals++;
 					} else {
 						const isDeflectionGoal = Boolean(
 							roundTracker.lastContactWasDeflection &&
@@ -1337,6 +1366,7 @@ async function createHeadlessGame(rootDir, initialCallbacks = {}) {
 						}
 					}
 					roundTracker.flightBlock = null;
+					roundTracker.ownGoalCandidate = null;
 				}
 
 				return true;

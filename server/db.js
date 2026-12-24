@@ -10,7 +10,7 @@ const scryptAsync = util.promisify(crypto.scrypt);
 const DEFAULT_DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "db.json");
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_MATCHES = 2000;
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const TEMP_USERNAMES_TO_REMOVE = new Set([
 	"tester_host",
 	"tester_p2",
@@ -264,44 +264,75 @@ class JsonStore {
 	}
 
 	_migrateSchema() {
-		const removedIds = new Set();
-		for (const [id, user] of Object.entries(this.data.users)) {
-			const lower = String(user?.usernameLower || user?.username || "").trim().toLowerCase();
-			if (TEMP_USERNAMES_TO_REMOVE.has(lower)) {
-				removedIds.add(id);
-				delete this.data.users[id];
-			}
-		}
-
-		if (removedIds.size > 0) {
-			for (const [token, sess] of Object.entries(this.data.sessions)) {
-				if (sess && removedIds.has(sess.userId)) {
-					delete this.data.sessions[token];
+		const prevVersion = Number(this.data.schemaVersion) || 1;
+		if (prevVersion < 4) {
+			const removedIds = new Set();
+			for (const [id, user] of Object.entries(this.data.users)) {
+				const lower = String(user?.usernameLower || user?.username || "").trim().toLowerCase();
+				if (TEMP_USERNAMES_TO_REMOVE.has(lower)) {
+					removedIds.add(id);
+					delete this.data.users[id];
 				}
 			}
+
+			if (removedIds.size > 0) {
+				for (const [token, sess] of Object.entries(this.data.sessions)) {
+					if (sess && removedIds.has(sess.userId)) {
+						delete this.data.sessions[token];
+					}
+				}
+				for (const user of Object.values(this.data.users)) {
+					if (Array.isArray(user.friends)) {
+						user.friends = user.friends.filter((id) => !removedIds.has(id));
+					}
+					if (Array.isArray(user.friendRequestsIn)) {
+						user.friendRequestsIn = user.friendRequestsIn.filter((id) => !removedIds.has(id));
+					}
+					if (Array.isArray(user.friendRequestsOut)) {
+						user.friendRequestsOut = user.friendRequestsOut.filter((id) => !removedIds.has(id));
+					}
+				}
+			}
+
+			const remainingCount = Object.keys(this.data.users).length;
+			console.log(`[DB] Schema v4 migration: removed ${removedIds.size} temp account(s); resetting Elo, stats & match history for ${remainingCount} user(s)`);
 			for (const user of Object.values(this.data.users)) {
-				if (Array.isArray(user.friends)) {
-					user.friends = user.friends.filter((id) => !removedIds.has(id));
-				}
-				if (Array.isArray(user.friendRequestsIn)) {
-					user.friendRequestsIn = user.friendRequestsIn.filter((id) => !removedIds.has(id));
-				}
-				if (Array.isArray(user.friendRequestsOut)) {
-					user.friendRequestsOut = user.friendRequestsOut.filter((id) => !removedIds.has(id));
-				}
+				user.elo = DEFAULT_ELO;
+				user.wins = 0;
+				user.losses = 0;
+				user.stats = emptyStats();
 			}
+			this.data.matches = [];
 		}
 
-		const remainingCount = Object.keys(this.data.users).length;
-		console.log(`[DB] Schema v${SCHEMA_VERSION} migration: removed ${removedIds.size} temp account(s); resetting Elo, stats & match history for ${remainingCount} user(s)`);
-		this.data.schemaVersion = SCHEMA_VERSION;
-		for (const user of Object.values(this.data.users)) {
-			user.elo = DEFAULT_ELO;
-			user.wins = 0;
-			user.losses = 0;
-			user.stats = emptyStats();
+		if (prevVersion < 5) {
+			let userOgCleared = 0;
+			let matchOgCleared = 0;
+			for (const user of Object.values(this.data.users)) {
+				if (!Number.isFinite(user.elo)) user.elo = DEFAULT_ELO;
+				const stats = normalizeStats(user.stats);
+				if (stats.ownGoals > 0) userOgCleared += stats.ownGoals;
+				stats.ownGoals = 0;
+				user.stats = stats;
+			}
+			for (const match of this.data.matches) {
+				if (!match || typeof match !== "object") continue;
+				const leftStats = normalizeStats(match.leftStats);
+				const rightStats = normalizeStats(match.rightStats);
+				if (leftStats.ownGoals > 0 || rightStats.ownGoals > 0) {
+					matchOgCleared += leftStats.ownGoals + rightStats.ownGoals;
+				}
+				leftStats.ownGoals = 0;
+				rightStats.ownGoals = 0;
+				match.leftStats = leftStats;
+				match.rightStats = rightStats;
+				match.leftPs = computePerformanceScore(leftStats);
+				match.rightPs = computePerformanceScore(rightStats);
+			}
+			console.log(`[DB] Schema v5 migration: reset ownGoals (${userOgCleared} profile OG, ${matchOgCleared} match history OG) and recomputed match PS`);
 		}
-		this.data.matches = [];
+
+		this.data.schemaVersion = SCHEMA_VERSION;
 		this._dirty = true;
 		this._saveSync();
 	}

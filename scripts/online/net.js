@@ -6,8 +6,8 @@ export const MSG_PONG = 4;
 export const STATE_PACKET_BYTES = 116;
 export const INPUT_PACKET_BYTES = 8;
 
-const DEFAULT_PROD_WS_URL = "wss://34-92-75-246.sslip.io/ws";
-const DEFAULT_PROD_HTTP_URL = "https://34-92-75-246.sslip.io";
+const DEFAULT_PROD_WS_URL = "wss://34-96-136-90.sslip.io/ws";
+const DEFAULT_PROD_HTTP_URL = "https://34-96-136-90.sslip.io";
 
 export function resolveServerWsUrl() {
 	try {
